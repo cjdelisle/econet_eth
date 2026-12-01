@@ -9,7 +9,7 @@ OPENWRT_PATH="../openwrt"
 COMPILER_PATH=$(readlink -f $OPENWRT_PATH/staging_dir/toolchain-mips_24kc_gcc-*_musl/bin)
 
 # This should be fine
-LINUX_PATH=$(readlink -f $OPENWRT_PATH/build_dir/target-mips_24kc_musl/linux-econet_en751221/linux-6.*)
+LINUX_PATH=$(readlink -f $(echo $OPENWRT_PATH/build_dir/target-mips_24kc_musl/linux-econet_en751221/linux-* | tr ' ' '\n' | grep -E '/linux-[0-9.]*$'))
 
 CROSS_COMPILE="$COMPILER_PATH/mips-openwrt-linux-musl-"
 
