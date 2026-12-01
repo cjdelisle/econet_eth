@@ -152,17 +152,6 @@ struct en75_debug_conf {
 struct en75_debug *en75_debugfs_init(struct en75_debug_conf *config);
 void en75_debugfs_exit(struct en75_debug *debug);
 
-enum en75_fport {
-	DPORT_CPU		= 0,
-	DPORT_GDMA1		= 1,
-	DPORT_GDMA2		= 2,
-	DPORT_UNKNOWN_3		= 3,
-	DPORT_PPE		= 4,
-	DPORT_QDMA		= 5,
-	DPORT_QDMA_HW		= 6,
-	DPORT_DISCARD		= 7,
-};
-
 struct en75_eth {
 	struct device *dev;
 };
