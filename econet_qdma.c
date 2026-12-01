@@ -600,22 +600,25 @@ int en75_qdma_xmit(struct en75_qdma *qdma, struct sk_buff *skb,
 {
 	struct en75_q_tx *q = &qdma->q_tx[qid];
 	int len = skb_headlen(skb);
+	struct netdev_queue *txq;
 	struct en75_q_tx_ent *e;
 	u16 index, next_index;
 	struct desc *desc;
 	dma_addr_t addr;
 	int ret;
 
+	txq = netdev_get_tx_queue(skb->dev, skb_get_queue_mapping(skb));
+
 	guard(spinlock_bh)(&q->lock_bh);
 
 	index = q->freelist_head;
 	if (index == 0xffff)
-		return -EBUSY;
+		goto busy_fail;
 
 	e = &q->entry[index];
 	next_index = e->freelist_next;
 	if (next_index == 0xffff)
-		return -EBUSY;
+		goto busy_fail;
 
 	addr = dma_map_single(qdma->dev, skb->data, len, DMA_TO_DEVICE);
 	ret = dma_mapping_error(qdma->dev, addr);
@@ -652,8 +655,16 @@ int en75_qdma_xmit(struct en75_qdma *qdma, struct sk_buff *skb,
 		q->debug_tx_cnt[chq]++;
 	}
 
-	return q->entry[next_index].freelist_next == 0xffff ?
-		EBUSY : 0;
+	netdev_tx_sent_queue(txq, len);
+
+	if (q->entry[next_index].freelist_next == 0xffff)
+		netif_tx_stop_queue(txq);
+
+	return 0;
+
+busy_fail:
+	netif_tx_stop_queue(txq);
+	return -EBUSY;
 }
 
 /* Init functions, no locks, assumed non-concurrent */

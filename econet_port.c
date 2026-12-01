@@ -203,16 +203,12 @@ static int en75_dev_change_mtu(struct net_device *dev, int mtu)
 static netdev_tx_t en75_dev_xmit(struct sk_buff *skb, struct net_device *dev)
 {
 	struct en75_gdm_port *port = netdev_priv(dev);
-	int qid, ret = 0, len = skb->len;
-	struct netdev_queue *txq;
+	int qid = skb_get_queue_mapping(skb);
 	union desc_msg msg = {0};
 
-	qid = skb_get_queue_mapping(skb);
 	set_etx_channel(&msg.etx, qid / EN75_NUM_QUEUES);
 	set_etx_queue(&msg.etx, qid % EN75_NUM_QUEUES);
 	set_etx_fport(&msg.etx, port->fport);
-
-	txq = netdev_get_tx_queue(dev, qid);
 
 	/* Non-linear skbs are unsupported, we shouldn't get them but
 	 * if we do, we'll attempt to linearize. */
@@ -228,33 +224,9 @@ static netdev_tx_t en75_dev_xmit(struct sk_buff *skb, struct net_device *dev)
 		dev->stats.tx_dropped++;
 		return NETDEV_TX_OK;
 	}
-	len = skb->len;
 
-	netdev_tx_sent_queue(txq, len);
-
-	ret = en75_qdma_xmit(port->qdma, skb, &msg, 0);
-
-	if (ret < 0) {
-		netdev_tx_completed_queue(txq, 1, len);
-		if (ret == -EBUSY) {
-			/* The TX ring is full and en75_qdma_xmit() did not consume
-			 * the skb. A NETDEV_TX_BUSY return makes the qdisc layer
-			 * requeue this same skb, so it must stay alive: stop the
-			 * queue and return without freeing. Freeing it here and
-			 * returning NETDEV_TX_BUSY requeues freed memory into
-			 * q->gso_skb -> use-after-free in __qdisc_run() under
-			 * sustained TX.
-			 */
-			netif_tx_stop_queue(txq);
-			return NETDEV_TX_BUSY;
-		}
-		goto error;
-	}
-
-	if (ret == EBUSY)
-		netif_tx_stop_queue(txq);
-
-	return NETDEV_TX_OK;
+	if (!en75_qdma_xmit(port->qdma, skb, &msg, 0))
+		return NETDEV_TX_OK;
 
 error:
 	dev_kfree_skb_any(skb);
