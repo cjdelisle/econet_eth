@@ -111,6 +111,9 @@ struct en75_qdma {
 	struct en75_q_tx 		q_tx[QDMA_NUM_CHAINS];
 	struct en75_q_rx 		q_rx[QDMA_NUM_CHAINS];
 
+	/* RCU */
+	struct en75_eth_hook __rcu	*hook;
+
 	/* Not modified after init */
 	struct en75_eth 		*eth;
 	struct device 			*dev;
@@ -162,6 +165,7 @@ static void en75_qdma_rx_process_one(struct en75_q_rx *q, u32 cpu_i,
 				     enum dma_data_direction dir)
 {
 	struct en75_q_rx_ent *e = &q->entry[cpu_i];
+	struct en75_eth_hook *hook;
 	struct net_device *port;
 	struct sk_buff *skb;
 	struct page *page;
@@ -209,6 +213,16 @@ static void en75_qdma_rx_process_one(struct en75_q_rx *q, u32 cpu_i,
 	}
 
 	skb->dev = port;
+
+	scoped_guard(rcu) {
+		hook = rcu_dereference(q->qdma->hook);
+
+		if (hook && hook->ops->rx_hook) {
+			hook->ops->rx_hook(hook->priv, skb, &desc.msg, &q->napi);
+			return;
+		}
+	}
+
 	skb->protocol = eth_type_trans(skb, port);
 
 	if (netdev_uses_dsa(port)) {
@@ -404,6 +418,7 @@ static irqreturn_t en75_irq_handler(int irq_num, void *dev_instance)
 {
 	struct en75_irq *irq = dev_instance;
 	struct en75_qdma *qdma = irq->qdma;
+	struct en75_eth_hook *hook;
 	int i;
 
 	guard(spinlock)(&irq->lock_irq);
@@ -441,6 +456,17 @@ static irqreturn_t en75_irq_handler(int irq_num, void *dev_instance)
 				napi_schedule_irqoff(&qdma->q_tx_done[i].napi);
 				disable_int |= BIT(bit);
 				continue;
+			}
+			if (p.type == IPS_EPON_INT || p.type == IPS_GPON_INT ||
+			    p.type == IPS_XPON_INT
+			) {
+				guard(rcu)();
+				hook = rcu_dereference(qdma->hook);
+
+				if (hook && hook->ops->irq) {
+					hook->ops->irq(hook->priv, p.type);
+					continue;
+				}
 			}
 			dev_dbg_ratelimited(qdma->dev,
 					    "%s IRQ from %s[%d]\n",
@@ -694,6 +720,21 @@ busy_fail:
 	return -EBUSY;
 }
 EXPORT_SYMBOL_GPL(en75_qdma_xmit);
+
+int en75_qdma_xmit_hooked(struct en75_qdma *qdma, struct sk_buff *skb,
+			  union desc_msg *msg, int qid)
+{
+	struct en75_eth_hook *hook;
+
+	scoped_guard(rcu) {
+		hook = rcu_dereference(qdma->hook);
+
+		if (hook && hook->ops->tx_hook)
+			return hook->ops->tx_hook(hook->priv, skb, msg, qdma);
+	}
+
+	return en75_qdma_xmit(qdma, skb, msg, qid);
+}
 
 /* Init functions, no locks, assumed non-concurrent */
 
@@ -1346,3 +1387,14 @@ enum etx_fport en75_qdma_cpu_port(struct en75_qdma *qdma)
 	default: return ETX_FPORT_DROP;
 	}
 }
+
+void en75_qdma_set_hook(struct en75_qdma *qdma, struct en75_eth_hook *eh)
+{
+	if (eh) {
+		rcu_assign_pointer(qdma->hook, eh);
+	} else {
+		RCU_INIT_POINTER(qdma->hook, NULL);
+		synchronize_rcu();
+	}
+}
+EXPORT_SYMBOL_GPL(en75_qdma_set_hook);

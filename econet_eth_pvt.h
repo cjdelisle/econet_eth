@@ -187,6 +187,13 @@ int en75_qdma_use(struct en75_qdma *qdma);
 int en75_qdma_unuse(struct en75_qdma *qdma);
 int en75_qdma_destroy(struct en75_qdma *qdma);
 
+/*
+ * Same behavior as en75_qdma_xmit() but if there is a hook
+ * then the hook is called.
+ */
+int en75_qdma_xmit_hooked(struct en75_qdma *qdma, struct sk_buff *skb,
+			  union desc_msg *msg, int qid);
+
 enum etx_fport en75_qdma_cpu_port(struct en75_qdma *qdma);
 
 struct net_device *en75_alloc_gdm_port(struct en75_eth *eth,

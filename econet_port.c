@@ -228,7 +228,7 @@ static netdev_tx_t en75_dev_xmit(struct sk_buff *skb, struct net_device *dev)
 		return NETDEV_TX_OK;
 	}
 
-	if (!en75_qdma_xmit(port->qdma, skb, &msg, 0))
+	if (!en75_qdma_xmit_hooked(port->qdma, skb, &msg, 0))
 		return NETDEV_TX_OK;
 
 error:
