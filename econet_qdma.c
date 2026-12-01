@@ -1157,8 +1157,15 @@ int en75_qdma_use(struct en75_qdma *qdma)
 	set_qregs_qcfg_tx_dma_en(&qcfg, true);
 	en75_wreg(qcfg, &qdma->regs->qdma_cfg);
 
-	for (i = 0; i < ARRAY_SIZE(qdma->q_rx); i++)
+	for (i = 0; i < ARRAY_SIZE(qdma->q_rx); i++) {
 		napi_enable(&qdma->q_rx[i].napi);
+
+		/*
+		 * In case of incoming traffic that has come before startup,
+		 * schedule NAPI to read the queue now.
+		 */
+		napi_schedule(&qdma->q_rx[i].napi);
+	}
 
 	for (i = 0; i < ARRAY_SIZE(qdma->q_tx_done); i++)
 		napi_enable(&qdma->q_tx_done[i].napi);
