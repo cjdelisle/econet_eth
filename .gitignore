@@ -9,3 +9,5 @@ Module.symvers
 compile_commands.json
 .cache
 readme_private.md
+*.d
+/.tmp*
