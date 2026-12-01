@@ -15,7 +15,7 @@
 #include "linux/types.h"
 #include "qdma_desc.h"
 #include "qdma_regs.h"
-#include "econet_eth.h"
+#include "econet_eth_pvt.h"
 
 /* The non-dma part of RX packet descriptor */
 struct en75_q_rx_ent {
@@ -693,6 +693,7 @@ busy_fail:
 	netif_tx_stop_queue(txq);
 	return -EBUSY;
 }
+EXPORT_SYMBOL_GPL(en75_qdma_xmit);
 
 /* Init functions, no locks, assumed non-concurrent */
 

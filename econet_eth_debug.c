@@ -2,7 +2,7 @@
 #include <linux/debugfs.h>
 #include <linux/seq_file.h>
 
-#include "econet_eth.h"
+#include "econet_eth_pvt.h"
 #include "qdma_desc.h"
 
 struct en75_qdma_chain_debug {

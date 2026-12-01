@@ -13,7 +13,7 @@
 #include <linux/reset.h>
 #include <linux/of_net.h>
 
-#include "econet_eth.h"
+#include "econet_eth_pvt.h"
 #include "gdm_regs.h"
 #include "qdma_desc.h"
 
@@ -501,3 +501,11 @@ free_metadata_dst:
 // 	airoha_metadata_dst_free(port);
 	return ERR_PTR(err);
 }
+
+struct en75_qdma *en75_gdm_qdma(struct net_device *gdm)
+{
+	struct en75_gdm_port *port = netdev_priv(gdm);
+
+	return port->qdma;
+}
+EXPORT_SYMBOL_GPL(en75_gdm_qdma);

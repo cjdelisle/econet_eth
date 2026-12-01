@@ -39,7 +39,7 @@
 #include "linux/netdevice.h"
 #include "qdma_desc.h"
 #include "qdma_regs.h"
-#include "econet_eth.h"
+#include "econet_eth_pvt.h"
 
 /* MT7530 switch configuration */
 #define  PMCR_FORCE_FDX			BIT(1)
