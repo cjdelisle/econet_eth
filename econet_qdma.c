@@ -162,11 +162,11 @@ static void en75_qdma_rx_process_one(struct en75_q_rx *q, u32 cpu_i,
 				     enum dma_data_direction dir)
 {
 	struct en75_q_rx_ent *e = &q->entry[cpu_i];
+	struct net_device *port;
 	struct sk_buff *skb;
 	struct page *page;
 	struct desc desc;
 	u32 hash;
-	u8 sport;
 	int len;
 
 	memcpy(&desc, &q->desc[cpu_i], sizeof(desc));
@@ -202,11 +202,38 @@ static void en75_qdma_rx_process_one(struct en75_q_rx *q, u32 cpu_i,
 	/* TODO: When we begin supporting the PPE, we will handle
 	 *       PPE_CPU_REASON_HIT_UNBIND_RATE_REACHED here. */
 
-	sport = get_erx_sport(&desc.msg.erx);
-	if (en75_rx_before_recv(q->qdma->eth, skb, sport))
+	port = en75_get_port(q->qdma->eth, get_erx_sport(&desc.msg.erx));
+	if (WARN_ON_ONCE(!port)) {
 		dev_kfree_skb(skb);
-	else
-		napi_gro_receive(&q->napi, skb);
+		return;
+	}
+
+	skb->dev = port;
+	skb->protocol = eth_type_trans(skb, port);
+
+	if (netdev_uses_dsa(port)) {
+		/* PPE module requires untagged packets to work
+		 * properly and it provides DSA port index via the
+		 * DMA descriptor. Report DSA tag to the DSA stack
+		 * via skb dst info.
+		 */
+
+		// On EN751221 generally, this is not done, but the
+		// EN7526C is special cased and it does do this for
+		// that one. If we need it, we'll want to do one
+		// codepath for everything. For now we'll do nothing
+		// and hope that the tag-basd DSA works.
+		//port_num = (sp_tag & 0x7); /*switch port id*/
+		#if 0
+		u32 sptag = get_erx_sp_tag(&desc.t.erx);
+		if (sptag < ARRAY_SIZE(port->dsa_meta) &&
+			port->dsa_meta[sptag])
+			skb_dst_set_noref(q->skb,
+						&port->dsa_meta[sptag]->dst);
+		#endif
+	}
+
+	napi_gro_receive(&q->napi, skb);
 
 	return;
 

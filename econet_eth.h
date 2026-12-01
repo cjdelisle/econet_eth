@@ -168,8 +168,7 @@ struct en75_eth {
 };
 
 /* Called in softirq context */
-int en75_rx_before_recv(struct en75_eth *eth, struct sk_buff *skb,
-			enum etx_fport sport);
+struct net_device *en75_get_port(struct en75_eth *eth, enum etx_fport sport);
 
 /* Called from the port driver to the main eth to notify the switch */
 int en75_port_set_macaddr(struct en75_eth *eth, enum etx_fport portn,

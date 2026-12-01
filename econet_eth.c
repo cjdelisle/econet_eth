@@ -17,12 +17,6 @@
  * Practically speaking, it is sensible to link GDM1 with QDMA1 and GDM2 with
  * QDMA2.
  *
- * Since QDMA engines are responsible for receiving traffic, the QDMA calls
- * en75_rx_before_recv() before calling napi_gro_receive(), this gives the main
- * driver an opportunity to assign the skb a net_device based on which port is
- * indicated in the DMA packet descriptor. Therefore the QDMA driver
- * (econet_qdma.c) has no awareness of the GDM driver (econet_port.c).
- *
  * When sending, the GDM driver must in fact register the packet with a QDMA
  * engine. The main driver (this file) passes an opaque QDMA driver struct to
  * the GDM driver which then calls en75_qdma_xmit() when it has a packet to
@@ -142,52 +136,19 @@ struct en751221_regs {
 };
 _Static_assert(sizeof(struct en751221_regs) == 0x10000, "en751221_regs size incorrect");
 
-static struct net_device *en75_get_sport_dev(struct en75_eth_pvt *eth,
-					     enum etx_fport sport)
-{
-	if (sport == ETX_FPORT_GDM2) {
-		return eth->ports[1];
-	} else {
-		if (sport != ETX_FPORT_GDM1)
-			dev_info(eth->pub.dev, "rx: on unexpected fport %d\n", sport);
-		return eth->ports[0];
-	}
-}
-
-int en75_rx_before_recv(struct en75_eth *eth, struct sk_buff *skb,
-			enum etx_fport sport)
+struct net_device *en75_get_port(struct en75_eth *eth, enum etx_fport sport)
 {
 	struct en75_eth_pvt *ep = (struct en75_eth_pvt *) eth;
-	struct net_device *port;
 
-	port = en75_get_sport_dev(ep, sport);
-
-	skb->dev = port;
-	skb->protocol = eth_type_trans(skb, port);
-
-	if (netdev_uses_dsa(port)) {
-		/* PPE module requires untagged packets to work
-		 * properly and it provides DSA port index via the
-		 * DMA descriptor. Report DSA tag to the DSA stack
-		 * via skb dst info.
-		 */
-
-		// On EN751221 generally, this is not done, but the
-		// EN7526C is special cased and it does do this for
-		// that one. If we need it, we'll want to do one
-		// codepath for everything. For now we'll do nothing
-		// and hope that the tag-basd DSA works.
-		//port_num = (sp_tag & 0x7); /*switch port id*/
-		#if 0
-		u32 sptag = get_erx_sp_tag(&desc.t.erx);
-		if (sptag < ARRAY_SIZE(port->dsa_meta) &&
-			port->dsa_meta[sptag])
-			skb_dst_set_noref(q->skb,
-						&port->dsa_meta[sptag]->dst);
-		#endif
+	if (sport == ETX_FPORT_GDM2) {
+		return ep->ports[1];
+	} else {
+		if (sport != ETX_FPORT_GDM1)
+			dev_info_ratelimited(eth->dev,
+					     "rx: on unexpected fport %d\n",
+					     sport);
+		return ep->ports[0];
 	}
-
-	return 0;
 }
 
 int en75_port_set_macaddr(struct en75_eth *eth, enum etx_fport portn, const u8 *addr)
