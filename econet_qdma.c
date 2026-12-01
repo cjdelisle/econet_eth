@@ -1310,3 +1310,11 @@ struct en75_qdma *en75_qdma_new(struct en75_eth *eth,
 	return qdma;
 }
 
+enum etx_fport en75_qdma_cpu_port(struct en75_qdma *qdma)
+{
+	switch (qdma->id) {
+	case 0: return ETX_FPORT_QDMA0_CPU;
+	case 1: return ETX_FPORT_QDMA1_CPU;
+	default: return ETX_FPORT_DROP;
+	}
+}

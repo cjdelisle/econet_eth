@@ -129,11 +129,14 @@ static void en75_set_gdm_port_fwd_cfg(struct en75_gdm_port *port,
 static int en75_dev_init(struct net_device *dev)
 {
 	struct en75_gdm_port *port = netdev_priv(dev);
+	enum etx_fport cpu_port;
+
+	cpu_port = en75_qdma_cpu_port(port->qdma);
 
 	en75_set_macaddr(port, dev->dev_addr);
 	/* TODO: When the PPE is setup, we will want to route
 	         evetything to that */
-	en75_set_gdm_port_fwd_cfg(port, ETX_FPORT_QDMA0_CPU);
+	en75_set_gdm_port_fwd_cfg(port, cpu_port);
 
 	return 0;
 }
