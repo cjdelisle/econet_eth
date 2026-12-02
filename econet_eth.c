@@ -213,7 +213,7 @@ static int en75_init_port(struct en75_eth_pvt *eth, struct device_node *np)
 					  false);
 	else if (id == 2)
 		dev = en75_alloc_gdm_port(&eth->pub, np,
-					  &eth->regs->port0.regs,
+					  &eth->regs->port1.regs,
 					  eth->qdma[1],
 					  ETX_FPORT_GDM2,
 					  true);
