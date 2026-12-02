@@ -19,7 +19,7 @@ flows will generally get fair treatment.
 - Stats collected
 - Debugfs introspection
 - "Kernel Quality" - not much needed to be considered for upstreaming
-- 
+- Integrates MT7530 with patches needed for EN751221 support
 
 ## TODO
 - Short term:
@@ -42,7 +42,8 @@ flows will generally get fair treatment.
                     net_device with the kernel. Has a reference to the QDMA
 		    in order to send packets.
 * `econet_eth_debug.c` - Provides debugfs introspection.
-* `econet_eth.h` - Main internal header file.
+* `econet_eth.h` - Exposed public functions.
+* `econet_eth_pvt.h` - Main internal header file.
 * `qdma_desc.h` - Header file with packet descriptor for communicating with
                   the QDMA engine.
 * `qdma_regs.h` - Struct representation of MMIO registers of QDMA engine
@@ -89,12 +90,8 @@ Then add this entry to your DT:
 		// won't be able to load the driver more than once per reboot.
 		resets = <&scuclk EN751221_FE_RST>,
 			 <&scuclk EN751221_FE_QDMA1_RST>,
-			 <&scuclk EN751221_FE_QDMA2_RST>,
-			 <&scuclk EN751221_GSW_RST>,
-			 <&scuclk EN751221_XPON_MAC_RST>,
-			 <&scuclk EN751221_XPON_PHY_RST>;
-		reset-names = "fe", "qdma0", "qdma1", "gsw",
-			      "xpon-mac", "xpon-phy";
+			 <&scuclk EN751221_FE_QDMA2_RST>;
+		reset-names = "fe", "qdma0", "qdma1";
 
 		#address-cells = <1>;
 		#size-cells = <0>;
@@ -105,7 +102,7 @@ Then add this entry to your DT:
 		gmac0: mac@0 {
 			compatible = "econet,eth-mac";
 			reg = <0>;
-			phy-mode = "trgmii";
+			phy-mode = "internal";
 
 			fixed-link {
 				speed = <1000>;
@@ -118,70 +115,6 @@ Then add this entry to your DT:
 			compatible = "econet,eth-mac";
 			reg = <1>;
 			status = "disable";
-			phy-mode = "rgmii-rxid";
-		};
-
-		 mdio: mdio-bus {
-			#address-cells = <1>;
-			#size-cells = <0>;
-				
-			switch0: switch@1f {
-				compatible = "mediatek,mt7530";
-				#address-cells = <1>;
-				#size-cells = <0>;
-				reg = <0x1f>;
-				mediatek,mcm;
-				//resets = <&rstctrl 2>;
-				reset-names = "mcm";
-
-				ports {
-					#address-cells = <1>;
-					#size-cells = <0>;
-					reg = <0>;
-
-					port@0 {
-						status = "disabled";
-						reg = <0>;
-						label = "lan0";
-					};
-
-					port@1 {
-						status = "disabled";
-						reg = <1>;
-						label = "lan1";
-					};
-
-					port@2 {
-						status = "disabled"; 
-						reg = <2>;
-						label = "lan2";
-					};
-
-					port@3 {
-						status = "disabled";
-						reg = <3>;
-						label = "lan3";
-					};
-
-					port@4 {
-						/* status = "disabled"; */
-						reg = <4>;
-						label = "lan4";
-					};
-
-					port@6 {
-						reg = <6>;
-						label = "cpu";
-						//ethernet = <&gmac0>;
-						phy-mode = "trgmii";
-
-						fixed-link {
-							speed = <1000>;
-							full-duplex;
-						};
-					};
-				};
-			};
 		};
 	};
 ```
