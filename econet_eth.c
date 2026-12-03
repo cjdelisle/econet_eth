@@ -388,12 +388,17 @@ static const struct en75_soc_data en751221_soc_data = {
 	.dscp_byte_swap = true,
 };
 
+static const struct en75_soc_data en751627_soc_data = {
+	.dscp_byte_swap = true,
+};
+
 static const struct en75_soc_data en7528_soc_data = {
 	.dscp_byte_swap = false,
 };
 
 static const struct of_device_id of_en75_match[] = {
 	{ .compatible = "econet,en751221-eth", .data = &en751221_soc_data },
+	{ .compatible = "econet,en751627-eth", .data = &en751627_soc_data },
 	{ .compatible = "econet,en7528-eth", .data = &en7528_soc_data },
 	{ /* sentinel */ }
 };
