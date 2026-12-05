@@ -1055,9 +1055,9 @@ static int en75_init_final(struct en75_qdma *qdma)
 				/* RX and TX done */
 				en |= (p.type == IPS_DONE);
 
-				/* Running out of resources */
-				en |= (p.type == IPS_NO_DSCP && p.source != IPSC_TX);
-				en |= (p.type == IPS_LOW_DSCP && p.source != IPSC_TX);
+				/* Running out of resources (HWF status bits stay masked) */
+				en |= (p.type == IPS_NO_DSCP &&
+				       (p.source == IPSC_RX || p.source == IPSC_DONE));
 
 				/* Error conditions */
 				en |= (p.type == IPS_ERR_COHERENT);
@@ -1081,7 +1081,9 @@ static int en75_init_final(struct en75_qdma *qdma)
 	set_qregs_qcfg_dscp_byte_swap(&qcfg, qdma->soc->dscp_byte_swap);
 	set_qregs_qcfg_payload_byte_sw(&qcfg, true);
 	set_qregs_qcfg_irq_en(&qcfg, true);
-	set_qregs_qcfg_check_done(&qcfg, true);
+	if (qdma->id == 0)
+		set_qregs_qcfg_tx_immediate_done(&qcfg, true);
+	set_qregs_qcfg_check_done(&qcfg, false);
 	set_qregs_qcfg_tx_wb_done(&qcfg, true);
 	set_qregs_qcfg_burst_size(&qcfg, QREGS_QCFG_BURST_SIZE_128_BYTES);
 	en75_wreg(qcfg, &qdma->regs->qdma_cfg);
