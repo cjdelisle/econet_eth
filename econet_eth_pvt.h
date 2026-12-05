@@ -14,7 +14,9 @@
 #include "qdma_regs.h"
 #include "gdm_regs.h"
 
+struct dentry;
 struct en75_debug;
+struct en75_ppe;
 
 struct en75_soc_data {
 	bool dscp_byte_swap;
@@ -153,6 +155,7 @@ struct en75_debug_conf {
 
 struct en75_debug *en75_debugfs_init(struct en75_debug_conf *config);
 void en75_debugfs_exit(struct en75_debug *debug);
+struct dentry *en75_debugfs_root(struct en75_debug *debug);
 
 struct en75_eth {
 	struct device *dev;
@@ -160,6 +163,9 @@ struct en75_eth {
 
 /* Called in softirq context */
 struct net_device *en75_get_port(struct en75_eth *eth, enum etx_fport sport);
+struct en75_ppe *en75_eth_ppe(struct en75_eth *eth);
+u16 en75_fe_foe_timestamp(struct en75_eth *eth);
+void en75_port_enable_ppe_fwd(struct net_device *dev, struct en75_ppe *ppe);
 
 /* Called from the port driver to the main eth to notify the switch */
 int en75_port_set_macaddr(struct en75_eth *eth, enum etx_fport portn,

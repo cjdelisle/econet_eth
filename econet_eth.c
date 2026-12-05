@@ -33,6 +33,7 @@
 #include <linux/of_net.h>
 
 #include "gdm_regs.h"
+#include "econet_ppe.h"
 #include "linux/dev_printk.h"
 #include "linux/ioport.h"
 #include "linux/mdio.h"
@@ -91,6 +92,7 @@ struct en75_eth_pvt {
 	int				qdma_irq[EN75_NUM_QDMA * QDMA_NUM_IRQS];
 	struct en75_qdma		*qdma[EN75_NUM_QDMA];
 	struct en75_debug		*debug;
+	struct en75_ppe			*ppe;
 	/* Whether our register window covers the on-die switch, see probe. */
 	bool				has_switch_regs;
 };
@@ -143,12 +145,30 @@ struct net_device *en75_get_port(struct en75_eth *eth, enum etx_fport sport)
 	if (sport == ETX_FPORT_GDM2) {
 		return ep->ports[1];
 	} else {
-		if (sport != ETX_FPORT_GDM1)
+		/* With GDM special tag on, 8 + switch port belongs to GDM1. */
+		if (sport != ETX_FPORT_GDM1 &&
+		    !(ep->ports[0] && netdev_uses_dsa(ep->ports[0]) &&
+		      sport >= 8))
 			dev_info_ratelimited(eth->dev,
 					     "rx: on unexpected fport %d\n",
 					     sport);
 		return ep->ports[0];
 	}
+}
+
+struct en75_ppe *en75_eth_ppe(struct en75_eth *eth)
+{
+	struct en75_eth_pvt *ep = (struct en75_eth_pvt *)eth;
+
+	return ep->ppe;
+}
+
+u16 en75_fe_foe_timestamp(struct en75_eth *eth)
+{
+	struct en75_eth_pvt *ep = (struct en75_eth_pvt *)eth;
+
+	return en75_rreg(&ep->regs->fe[EN75_FE_FOE_TS / sizeof(u32)]) &
+	       EN75_FOE_IB1_BIND_TIMESTAMP;
 }
 
 int en75_port_set_macaddr(struct en75_eth *eth, enum etx_fport portn, const u8 *addr)
@@ -250,6 +270,8 @@ static void en75_remove(struct platform_device *pdev)
 
 	if (!eth)
 		return;
+
+	en75_ppe_stop(eth->ppe);
 
 	en75_debugfs_exit(eth->debug);
 
@@ -369,6 +391,25 @@ static int en75_probe(struct platform_device *pdev)
 	}
 
 	eth->debug = en75_debugfs_init(&debug_conf);
+
+	/*
+	 * The PPE is optional: if it cannot be brought up (e.g. the FOE table
+	 * allocation fails) carry on without hardware offload rather than
+	 * failing the whole device.
+	 */
+	eth->ppe = en75_ppe_init(&eth->pub, eth->regs->ppe,
+				 en75_debugfs_root(eth->debug));
+	if (IS_ERR(eth->ppe)) {
+		dev_warn(&pdev->dev, "PPE init failed (%pe), offload disabled\n",
+			 eth->ppe);
+		eth->ppe = NULL;
+	} else {
+		en75_ppe_start(eth->ppe);
+		for (i = 0; i < ARRAY_SIZE(eth->ports); i++)
+			if (eth->ports[i])
+				en75_port_enable_ppe_fwd(eth->ports[i],
+							 eth->ppe);
+	}
 
 	/* Configure the MT7530 as a dumb switch, unless it is managed by DSA */
 	if (eth->has_switch_regs) {

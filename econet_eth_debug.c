@@ -621,9 +621,16 @@ err_dir:
 	return ERR_PTR(ret);
 }
 
+struct dentry *en75_debugfs_root(struct en75_debug *debug)
+{
+	if (IS_ERR_OR_NULL(debug))
+		return NULL;
+	return debug->dir;
+}
+
 void en75_debugfs_exit(struct en75_debug *debug)
 {
-	if (!debug) 
+	if (IS_ERR_OR_NULL(debug))
 		return;
 	debugfs_remove_recursive(debug->dir);
 	kfree(debug);
