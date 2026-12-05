@@ -30,15 +30,31 @@ static int en75_get_ib1_pkt_type(u32 ib1)
 }
 
 /*
- * The rewritten L2 header lives at a type-dependent offset: the IPv6/dslite/
- * 6rd entries share the larger ipv6 body, and the IPv4 NAT/route entries use
- * the ipv4 body.
+ * The rewritten L2 header and ib2 word live at type-dependent offsets:
+ * the IPv4 NAT/route/bridge entries use the ipv4 body, while DS-Lite and
+ * IPv6 entries use the larger ipv6 body.
  */
+static bool en75_foe_type_uses_ipv6_layout(int type)
+{
+	switch (type) {
+	case EN75_PPE_PKT_TYPE_IPV4_HNAPT:
+	case EN75_PPE_PKT_TYPE_IPV4_ROUTE:
+	case EN75_PPE_PKT_TYPE_BRIDGE:
+		return false;
+	case EN75_PPE_PKT_TYPE_IPV4_DSLITE:
+	case EN75_PPE_PKT_TYPE_IPV6_ROUTE_3T:
+	case EN75_PPE_PKT_TYPE_IPV6_ROUTE_5T:
+	case EN75_PPE_PKT_TYPE_IPV6_6RD:
+		return true;
+	default:
+		WARN_ON_ONCE(1);
+		return false;
+	}
+}
+
 static struct en75_foe_mac_info *en75_foe_entry_l2(struct en75_foe_entry *entry)
 {
-	int type = en75_get_ib1_pkt_type(entry->ib1);
-
-	if (type >= EN75_PPE_PKT_TYPE_IPV4_DSLITE)
+	if (en75_foe_type_uses_ipv6_layout(en75_get_ib1_pkt_type(entry->ib1)))
 		return &entry->ipv6.l2;
 
 	return &entry->ipv4.l2;
@@ -46,9 +62,7 @@ static struct en75_foe_mac_info *en75_foe_entry_l2(struct en75_foe_entry *entry)
 
 static u32 *en75_foe_entry_ib2(struct en75_foe_entry *entry)
 {
-	int type = en75_get_ib1_pkt_type(entry->ib1);
-
-	if (type >= EN75_PPE_PKT_TYPE_IPV4_DSLITE)
+	if (en75_foe_type_uses_ipv6_layout(en75_get_ib1_pkt_type(entry->ib1)))
 		return &entry->ipv6.ib2;
 
 	return &entry->ipv4.ib2;
@@ -94,7 +108,7 @@ int en75_foe_entry_prepare(struct en75_foe_entry *entry, int type, int l4proto,
 	if (type == EN75_PPE_PKT_TYPE_IPV6_ROUTE_3T)
 		entry->ipv6.ports = ports_pad;
 
-	if (type >= EN75_PPE_PKT_TYPE_IPV4_DSLITE) {
+	if (en75_foe_type_uses_ipv6_layout(type)) {
 		entry->ipv6.ib2 = val;
 		l2 = &entry->ipv6.l2;
 	} else {
@@ -138,7 +152,9 @@ int en75_foe_entry_set_pse_port(struct en75_foe_entry *entry, u8 port)
  *          tuple. The rewrite tuple only exists for HNAPT entries.
  *
  * Addresses and ports are passed in network byte order and stored in host
- * order, as the hardware expects. Route entries store only the addresses.
+ * order here; __en75_ppe_foe_commit() converts every 32-bit word to the
+ * little-endian layout expected by the hardware table. Route entries store
+ * only the addresses.
  */
 int en75_foe_entry_set_ipv4_tuple(struct en75_foe_entry *entry, bool egress,
 				  __be32 src_addr, __be16 src_port,

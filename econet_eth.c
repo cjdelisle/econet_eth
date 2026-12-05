@@ -140,18 +140,33 @@ _Static_assert(sizeof(struct en751221_regs) == 0x10000, "en751221_regs size inco
 
 struct net_device *en75_get_port(struct en75_eth *eth, enum etx_fport sport)
 {
-	struct en75_eth_pvt *ep = (struct en75_eth_pvt *) eth;
+	struct en75_eth_pvt *ep = (struct en75_eth_pvt *)eth;
 
-	if (sport == ETX_FPORT_GDM2) {
+	switch ((int)sport) {
+	case ETX_FPORT_QDMA0_CPU:
+	case ETX_FPORT_GDM1:
+	case ETX_FPORT_QDMA0_HWF:
+		return ep->ports[0];
+	case ETX_FPORT_GDM2:
+	case ETX_FPORT_QDMA1_CPU:
+	case ETX_FPORT_QDMA1_HWF:
 		return ep->ports[1];
-	} else {
-		/* With GDM special tag on, 8 + switch port belongs to GDM1. */
-		if (sport != ETX_FPORT_GDM1 &&
-		    !(ep->ports[0] && netdev_uses_dsa(ep->ports[0]) &&
-		      sport >= 8))
-			dev_info_ratelimited(eth->dev,
-					     "rx: on unexpected fport %d\n",
-					     sport);
+	case 8 ... 15:
+		/*
+		 * With GDM special-tag enabled on a DSA conduit (stag_en = 1),
+		 * the EN751221/EN7528 hardware encodes the ingress MT7530
+		 * switch port as sport = 8 + port (observed 9..12 on live
+		 * Archer C5v and EX20v hardware).
+		 */
+		if (ep->ports[0] && netdev_uses_dsa(ep->ports[0]))
+			return ep->ports[0];
+		fallthrough;
+	case ETX_FPORT_PPE:
+	case ETX_FPORT_DROP:
+	default:
+		dev_info_ratelimited(eth->dev,
+				     "rx: on unexpected fport %d\n",
+				     sport);
 		return ep->ports[0];
 	}
 }
@@ -271,6 +286,14 @@ static void en75_remove(struct platform_device *pdev)
 	if (!eth)
 		return;
 
+	/*
+	 * Tear down debugfs first so no concurrent reader can query QDMA or
+	 * PPE state after those objects are destroyed.
+	 */
+	if (eth->ppe)
+		eth->ppe->debugfs = NULL;
+	en75_debugfs_exit(eth->debug);
+
 	for (i = 0; i < ARRAY_SIZE(eth->ports); i++) {
 		if (!eth->ports[i])
 			continue;
@@ -283,8 +306,6 @@ static void en75_remove(struct platform_device *pdev)
 			en75_qdma_destroy(eth->qdma[i]);
 
 	en75_ppe_stop(eth->ppe);
-
-	en75_debugfs_exit(eth->debug);
 
 	platform_set_drvdata(pdev, NULL);
 }

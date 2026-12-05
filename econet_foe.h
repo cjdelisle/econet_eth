@@ -78,6 +78,10 @@ enum {
  * (cpu_to_le32) on its way into the LE table, and FIELD_PREP/FIELD_GET
  * always operate on the value, never on its in-memory byte order, so there
  * is nothing left for a big-endian host to get wrong.
+ *
+ * Note: although mac_hi comes before mac_low in the struct, the PPE expects
+ * each of these 32-bit fields in little-endian order in the hardware table
+ * (converted word-by-word via cpu_to_le32() on commit).
  */
 #define EN75_MAC_INFO_VLAN1		GENMASK(15, 0)
 #define EN75_MAC_INFO_ETYPE		GENMASK(31, 16)

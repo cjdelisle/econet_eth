@@ -155,11 +155,11 @@ void en75_port_enable_ppe_fwd(struct net_device *dev, struct en75_ppe *ppe)
 	set_gdm_fwd_cfg_default_fport(&fc, ETX_FPORT_PPE);
 	en75_wreg(fc, &port->regs->fwd_cfg);
 
-	netdev_info(dev, "PPE GDM fwd_cfg: old=%08x new=%08x mymac=%u bcast=%u mcast=%u default=%u\n",
-		    old, fc.word, get_gdm_fwd_cfg_mymac_fport(&fc),
-		    get_gdm_fwd_cfg_bcast_fport(&fc),
-		    get_gdm_fwd_cfg_mcast_fport(&fc),
-		    get_gdm_fwd_cfg_default_fport(&fc));
+	netdev_dbg(dev, "PPE GDM fwd_cfg: old=%08x new=%08x mymac=%u bcast=%u mcast=%u default=%u\n",
+		   old, fc.word, get_gdm_fwd_cfg_mymac_fport(&fc),
+		   get_gdm_fwd_cfg_bcast_fport(&fc),
+		   get_gdm_fwd_cfg_mcast_fport(&fc),
+		   get_gdm_fwd_cfg_default_fport(&fc));
 }
 
 static int en75_dev_init(struct net_device *dev)
@@ -211,8 +211,8 @@ static int en75_dev_open(struct net_device *dev)
 		set_gdm_vlan_ttx(&gvl, true);
 		en75_wreg(gvl, &port->regs->vlan);
 		en75_wreg(1U, &port->regs->stag_en);
-		netdev_info(dev, "special tag: vlan %08x stag_en %08x\n",
-			    gvl.word, en75_rreg(&port->regs->stag_en));
+		netdev_dbg(dev, "special tag: vlan %08x stag_en %08x\n",
+			   gvl.word, en75_rreg(&port->regs->stag_en));
 	}
 
 	rlt = en75_rreg(&port->regs->rx_len_threshold);
