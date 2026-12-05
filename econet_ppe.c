@@ -218,17 +218,31 @@ int en75_ppe_start(struct en75_ppe *ppe)
 	 */
 	ppe_w32(ppe, EN75_PPE_CACHE_EN, EN75_PPE_CACHE_EN_MAGIC);
 
-	val = EN75_PPE_FLOW_CFG_IP6_3T_ROUTE |
-	      EN75_PPE_FLOW_CFG_IP6_5T_ROUTE |
-	      EN75_PPE_FLOW_CFG_IP6_6RD |
-	      EN75_PPE_FLOW_CFG_IP4_NAT |
-	      EN75_PPE_FLOW_CFG_IP4_NAPT |
-	      EN75_PPE_FLOW_CFG_IP4_DSLITE |
-	      EN75_PPE_FLOW_CFG_IP4_NAT_FRAG |
-	      EN75_PPE_FLOW_CFG_IP4_TCP_FRAG |
-	      EN75_PPE_FLOW_CFG_IP4_UDP_FRAG |
-	      EN75_PPE_FLOW_CFG_UDP_IP4 |
-	      EN75_PPE_FLOW_CFG_FOE_EBL;
+	if (!IS_ENABLED(CONFIG_CPU_BIG_ENDIAN)) {
+		/* Match live-verified EN7528 type-3 flow profile (0x07e1f740). */
+		val = GENMASK(26, 21) |
+		      EN75_PPE_FLOW_CFG_FOE_EBL |
+		      EN75_PPE_FLOW_CFG_UDP_IP4 |
+		      EN75_PPE_FLOW_CFG_IP4_DSLITE |
+		      EN75_PPE_FLOW_CFG_IP4_NAPT |
+		      EN75_PPE_FLOW_CFG_IP4_NAT |
+		      EN75_PPE_FLOW_CFG_IP6_6RD |
+		      EN75_PPE_FLOW_CFG_IP6_5T_ROUTE |
+		      EN75_PPE_FLOW_CFG_IP6_3T_ROUTE |
+		      EN75_PPE_FLOW_CFG_IP4_TCP_FRAG;
+	} else {
+		val = EN75_PPE_FLOW_CFG_IP6_3T_ROUTE |
+		      EN75_PPE_FLOW_CFG_IP6_5T_ROUTE |
+		      EN75_PPE_FLOW_CFG_IP6_6RD |
+		      EN75_PPE_FLOW_CFG_IP4_NAT |
+		      EN75_PPE_FLOW_CFG_IP4_NAPT |
+		      EN75_PPE_FLOW_CFG_IP4_DSLITE |
+		      EN75_PPE_FLOW_CFG_IP4_NAT_FRAG |
+		      EN75_PPE_FLOW_CFG_IP4_TCP_FRAG |
+		      EN75_PPE_FLOW_CFG_IP4_UDP_FRAG |
+		      EN75_PPE_FLOW_CFG_UDP_IP4 |
+		      EN75_PPE_FLOW_CFG_FOE_EBL;
+	}
 	ppe_w32(ppe, EN75_PPE_FLOW_CFG, val);
 
 	/* Airoha vendor sets this alongside FLOW_CFG (PpeParseLayerInfo). */
@@ -257,10 +271,29 @@ int en75_ppe_start(struct en75_ppe *ppe)
 	      FIELD_PREP(EN75_PPE_BIND_RATE_PREBIND, 1);
 	ppe_w32(ppe, EN75_PPE_BIND_RATE, val);
 
-	val = EN75_PPE_GLO_CFG_EN |
-	      EN75_PPE_GLO_CFG_IP4_L4_CS_DROP |
-	      EN75_PPE_GLO_CFG_IP4_CS_DROP |
-	      EN75_PPE_GLO_CFG_FLOW_DROP_UPDATE;
+	if (!IS_ENABLED(CONFIG_CPU_BIG_ENDIAN)) {
+		ppe_w32(ppe, EN75_PPE_HASH_SEED, EN75_PPE_HASH_SEED_VAL);
+		/*
+		 * Preserve EN7528 FE reset-default bits (0x3000) and apply the
+		 * vendor type-3 GLO_CFG set (0x3743), clearing CS_DROP/TTL_DROP.
+		 */
+		val = ppe_r32(ppe, EN75_PPE_GLO_CFG);
+		val &= ~(EN75_PPE_GLO_CFG_IP4_L4_CS_DROP |
+			 EN75_PPE_GLO_CFG_IP4_CS_DROP |
+			 EN75_PPE_GLO_CFG_TTL_DROP |
+			 EN75_PPE_GLO_CFG_BSWAP);
+		val |= EN75_PPE_GLO_CFG_EN |
+		       EN75_PPE_GLO_CFG_EN7528_BIT1 |
+		       EN75_PPE_GLO_CFG_PSE_HASH_OFS |
+		       EN75_PPE_GLO_CFG_EN7528_BIT8 |
+		       EN75_PPE_GLO_CFG_FLOW_DROP_UPDATE |
+		       EN75_PPE_GLO_CFG_EN7528_BIT10;
+	} else {
+		val = EN75_PPE_GLO_CFG_EN |
+		      EN75_PPE_GLO_CFG_IP4_L4_CS_DROP |
+		      EN75_PPE_GLO_CFG_IP4_CS_DROP |
+		      EN75_PPE_GLO_CFG_FLOW_DROP_UPDATE;
+	}
 	ppe_w32(ppe, EN75_PPE_GLO_CFG, val);
 
 	/*
@@ -269,6 +302,7 @@ int en75_ppe_start(struct en75_ppe *ppe)
 	 * we previously wrote 0, which also selected the CPU but did not match
 	 * the vendor's PSE egress port encoding used when a bound flow hits.
 	 */
+	ppe_w32(ppe, EN75_PPE_VPM_TPID, ETH_P_8021Q);
 	ppe_w32(ppe, EN75_PPE_DEFAULT_CPU_PORT, 0x500);
 
 	ret = ppe_wait_busy(ppe);

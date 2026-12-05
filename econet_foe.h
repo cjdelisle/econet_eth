@@ -133,13 +133,16 @@ struct en75_foe_ipv4 {
 	 */
 	u32 _rsv0[2];
 
-	/* Unused by this driver; no current setter. Byte layout per upstream
-	 * review: act_dp [7:0], tsid [15:8], channel [23:16] (useful for
-	 * traffic shaping), reserved [31:24].
+	/*
+	 * FOE v1 metadata word (ipv4.udf_tsid / ipv6.udf):
+	 *   channel   [15:8]  (QDMA_LAN channel on EN7528: 1 for wired GDM1)
+	 *   shaper_id [23:16]
+	 *   act_dp    [31:24] (PSE port + 6 on EN7528)
 	 */
-#define EN75_FOE_UDF_ACT_DP	GENMASK(7, 0)
-#define EN75_FOE_UDF_TSID	GENMASK(15, 8)
-#define EN75_FOE_UDF_CHANNEL	GENMASK(23, 16)
+#define EN75_FOE_V1_FP_QDMA_LAN	3
+#define EN75_FOE_V1_CHANNEL	GENMASK(15, 8)
+#define EN75_FOE_V1_SHAPER_ID	GENMASK(23, 16)
+#define EN75_FOE_V1_ACTDP	GENMASK(31, 24)
 	u32 udf_tsid;
 
 	struct en75_foe_mac_info l2;
@@ -189,6 +192,7 @@ int en75_foe_entry_set_ipv6_tuple(struct en75_foe_entry *entry,
 int en75_foe_entry_set_vlan(struct en75_foe_entry *entry, int vid);
 int en75_foe_entry_set_dsa(struct en75_foe_entry *entry, int port);
 int en75_foe_entry_set_queue(struct en75_foe_entry *entry, int queue);
+int en75_foe_entry_set_en7528_gdm1(struct en75_foe_entry *entry, bool dsa);
 int en75_foe_entry_set_pppoe(struct en75_foe_entry *entry, int sid);
 u32 en75_foe_entry_hash(struct en75_foe_entry *entry);
 

@@ -30,9 +30,9 @@ static int en75_get_ib1_pkt_type(u32 ib1)
 }
 
 /*
- * The rewritten L2 header and ib2 word live at type-dependent offsets:
- * the IPv4 NAT/route/bridge entries use the ipv4 body, while DS-Lite and
- * IPv6 entries use the larger ipv6 body.
+ * The rewritten L2 header, ib2, and udf words live at type-dependent offsets:
+ * the IPv4 NAT/route/bridge entries use the ipv4 body, while DS-Lite and IPv6
+ * entries use the larger ipv6 body.
  */
 static bool en75_foe_type_uses_ipv6_layout(int type)
 {
@@ -68,6 +68,14 @@ static u32 *en75_foe_entry_ib2(struct en75_foe_entry *entry)
 	return &entry->ipv4.ib2;
 }
 
+static u32 *en75_foe_entry_udf(struct en75_foe_entry *entry)
+{
+	if (en75_foe_type_uses_ipv6_layout(en75_get_ib1_pkt_type(entry->ib1)))
+		return &entry->ipv6.udf;
+
+	return &entry->ipv4.udf_tsid;
+}
+
 /**
  * en75_foe_entry_prepare() - initialise a FOE entry for a flow.
  * @entry:    entry to fill (fully overwritten).
@@ -96,7 +104,8 @@ int en75_foe_entry_prepare(struct en75_foe_entry *entry, int type, int l4proto,
 
 	val = FIELD_PREP(EN75_FOE_IB2_DEST_PORT, pse_port) |
 	      FIELD_PREP(EN75_FOE_IB2_PORT_MG, 0x3f) |
-	      FIELD_PREP(EN75_FOE_IB2_PORT_AG, 0x1f);
+	      FIELD_PREP(EN75_FOE_IB2_PORT_AG,
+			 IS_ENABLED(CONFIG_CPU_BIG_ENDIAN) ? 0x1f : 0x3f);
 
 	if (is_multicast_ether_addr(dest_mac))
 		val |= EN75_FOE_IB2_MULTICAST;
@@ -290,6 +299,31 @@ int en75_foe_entry_set_queue(struct en75_foe_entry *entry, int queue)
 
 	*ib2 &= ~EN75_FOE_IB2_QID;
 	*ib2 |= FIELD_PREP(EN75_FOE_IB2_QID, queue) | EN75_FOE_IB2_PSE_QOS;
+
+	return 0;
+}
+
+/**
+ * en75_foe_entry_set_en7528_gdm1() - encode wired GDM1/DSA egress on EN7528.
+ *
+ * When WED is enabled on EN7528 (NP_SCU+0x70 = 0x23), the LAN arbiter routes
+ * QDMA_LAN channel 0 to WDMA1 RX1 even for PPE-forwarded entries. Route wired
+ * DSA flows through QDMA_LAN (QID 0, channel 1) and set channel 1 + act_dp =
+ * GDM1 + 6 for all wired GDM1 egress flows.
+ */
+int en75_foe_entry_set_en7528_gdm1(struct en75_foe_entry *entry, bool dsa)
+{
+	u32 *udf = en75_foe_entry_udf(entry);
+
+	if (dsa) {
+		en75_foe_entry_set_pse_port(entry, EN75_FOE_V1_FP_QDMA_LAN);
+		en75_foe_entry_set_queue(entry, 0);
+	}
+
+	*udf &= ~(EN75_FOE_V1_CHANNEL | EN75_FOE_V1_SHAPER_ID |
+		  EN75_FOE_V1_ACTDP);
+	*udf |= FIELD_PREP(EN75_FOE_V1_CHANNEL, 1) |
+		FIELD_PREP(EN75_FOE_V1_ACTDP, EN75_PPE_PSE_GDM1_PORT + 6);
 
 	return 0;
 }

@@ -27,9 +27,15 @@ struct en75_eth;
 /* Register offsets, relative to the start of the ppe[] window. */
 #define EN75_PPE_GLO_CFG		0x200
 #define EN75_PPE_GLO_CFG_EN			BIT(0)
+#define EN75_PPE_GLO_CFG_EN7528_BIT1		BIT(1)
 #define EN75_PPE_GLO_CFG_IP4_L4_CS_DROP		BIT(2)
 #define EN75_PPE_GLO_CFG_IP4_CS_DROP		BIT(3)
+#define EN75_PPE_GLO_CFG_TTL_DROP		BIT(4)
+#define EN75_PPE_GLO_CFG_BSWAP			BIT(5)
+#define EN75_PPE_GLO_CFG_PSE_HASH_OFS		BIT(6)
+#define EN75_PPE_GLO_CFG_EN7528_BIT8		BIT(8)
 #define EN75_PPE_GLO_CFG_FLOW_DROP_UPDATE	BIT(9)
+#define EN75_PPE_GLO_CFG_EN7528_BIT10		BIT(10)
 #define EN75_PPE_GLO_CFG_BUSY			BIT(31)
 
 #define EN75_PPE_FLOW_CFG		0x204
@@ -117,7 +123,10 @@ struct en75_eth;
 #define EN75_PPE_BIND_AGE1_DELTA_TCP_FIN	GENMASK(30, 16)
 #define EN75_PPE_BIND_AGE1_DELTA_TCP		GENMASK(14, 0)
 
+#define EN75_PPE_HASH_SEED		0x244
+#define EN75_PPE_HASH_SEED_VAL		0x12345678
 #define EN75_PPE_DEFAULT_CPU_PORT	0x248
+#define EN75_PPE_VPM_TPID		0x318
 
 /* 0x320 is a cache COMMAND register on EN751221 (vendor ppeCacheCmd_request):
  * write an op with the REQ bit set, hardware clears REQ when done. 0x334 is

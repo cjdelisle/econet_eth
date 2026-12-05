@@ -118,6 +118,20 @@ static int en75_dev_set_macaddr(struct net_device *dev, void *p)
 	return 0;
 }
 
+#define EN75_GDM1_LONG_LEN	1700
+#define EN75_GDM_STAG_EN	BIT(24)
+#define EN75_GDM_UNTAG_EN	BIT(25)
+
+static u16 en75_gdm_oversize_len(struct en75_gdm_port *port, int mtu)
+{
+	u16 len = ETH_HLEN + mtu + ETH_FCS_LEN;
+
+	if (port->fport == ETX_FPORT_GDM1)
+		len = max_t(u16, len, EN75_GDM1_LONG_LEN);
+
+	return len;
+}
+
 static void en75_set_gdm_port_fwd_cfg(struct en75_gdm_port *port,
 				      enum etx_fport val)
 {
@@ -129,7 +143,11 @@ static void en75_set_gdm_port_fwd_cfg(struct en75_gdm_port *port,
 	set_gdm_fwd_cfg_mcast_fport(&fc, val);
 	set_gdm_fwd_cfg_bcast_fport(&fc, val);
 	set_gdm_fwd_cfg_default_fport(&fc, val);
-	set_gdm_fwd_cfg_drop_oversize(&fc, true);
+	/*
+	 * Bit 25 is GDM_UNTAG_EN on EN751221/EN7528 (not drop_oversize);
+	 * leaving it set strips 802.1Q VLAN tags on RX.
+	 */
+	fc.word &= ~EN75_GDM_UNTAG_EN;
 	en75_wreg(fc, &port->regs->fwd_cfg);
 }
 
@@ -199,6 +217,7 @@ static int en75_dev_open(struct net_device *dev)
 	guard(spinlock)(&port->reg_lock);
 	if (netdev_uses_dsa(dev)) {
 		struct gdm_vlan gvl = en75_rreg(&port->regs->vlan);
+		struct fwd_cfg fc = en75_rreg(&port->regs->fwd_cfg);
 
 		/*
 		 * Behind a DSA switch, tell the GDM that frames carry the MTK
@@ -206,16 +225,20 @@ static int en75_dev_open(struct net_device *dev)
 		 * QDMA computes TX checksums at the wrong offset, and without
 		 * stag_en the PPE cannot parse received DSA-tagged frames.
 		 */
+		fc.word &= ~EN75_GDM_UNTAG_EN;
+		fc.word |= EN75_GDM_STAG_EN;
+		en75_wreg(fc, &port->regs->fwd_cfg);
+
 		set_gdm_vlan_ttx(&gvl, true);
 		en75_wreg(gvl, &port->regs->vlan);
 		en75_wreg(1U, &port->regs->stag_en);
-		netdev_dbg(dev, "special tag: vlan %08x stag_en %08x\n",
-			   gvl.word, en75_rreg(&port->regs->stag_en));
+		netdev_dbg(dev, "special tag: fwd_cfg %08x vlan %08x stag_en %08x\n",
+			   fc.word, gvl.word, en75_rreg(&port->regs->stag_en));
 	}
 
 	rlt = en75_rreg(&port->regs->rx_len_threshold);
 	set_gdm_len_th_runt_len(&rlt, 60);
-	set_gdm_len_th_oversize_len(&rlt, ETH_HLEN + dev->mtu + ETH_FCS_LEN);
+	set_gdm_len_th_oversize_len(&rlt, en75_gdm_oversize_len(port, dev->mtu));
 	en75_wreg(rlt, &port->regs->rx_len_threshold);
 
 	return en75_qdma_use(port->qdma);
@@ -237,7 +260,7 @@ static int en75_dev_change_mtu(struct net_device *dev, int mtu)
 
 	guard(spinlock)(&port->reg_lock);
 	rlt = en75_rreg(&port->regs->rx_len_threshold);
-	set_gdm_len_th_oversize_len(&rlt, ETH_HLEN + mtu + ETH_FCS_LEN);
+	set_gdm_len_th_oversize_len(&rlt, en75_gdm_oversize_len(port, mtu));
 	en75_wreg(rlt, &port->regs->rx_len_threshold);
 
 	WRITE_ONCE(dev->mtu, mtu);
@@ -251,7 +274,15 @@ static netdev_tx_t en75_dev_xmit(struct sk_buff *skb, struct net_device *dev)
 	int qid = skb_get_queue_mapping(skb);
 	union desc_msg msg = {0};
 
-	set_etx_channel(&msg.etx, qid / EN75_NUM_QUEUES);
+	/*
+	 * EN7528's LAN arbiter routes QDMA_LAN channels 0, 5, 6, 7 (mod 8) to
+	 * WDMA when WED is active and channels 1..4 to GDM1/GSW. Keep wired
+	 * GDM1 CPU TX strictly on channels 1..4 on EN7528.
+	 */
+	if (!IS_ENABLED(CONFIG_CPU_BIG_ENDIAN) && port->fport == ETX_FPORT_GDM1)
+		set_etx_channel(&msg.etx, 1 + (qid / EN75_NUM_QUEUES) % 4);
+	else
+		set_etx_channel(&msg.etx, qid / EN75_NUM_QUEUES);
 	set_etx_queue(&msg.etx, qid % EN75_NUM_QUEUES);
 	set_etx_fport(&msg.etx, port->fport);
 

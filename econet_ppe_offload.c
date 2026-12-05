@@ -562,8 +562,11 @@ en75_ppe_offload_replace(struct en75_ppe *ppe, struct flow_cls_offload *f)
 
 	if (dsa_port >= 0) {
 		en75_foe_entry_set_dsa(&foe, dsa_port);
-		en75_foe_entry_set_queue(&foe, 3 + dsa_port);
+		if (IS_ENABLED(CONFIG_CPU_BIG_ENDIAN))
+			en75_foe_entry_set_queue(&foe, 3 + dsa_port);
 	}
+	if (!IS_ENABLED(CONFIG_CPU_BIG_ENDIAN))
+		en75_foe_entry_set_en7528_gdm1(&foe, dsa_port >= 0);
 
 	if (flow_rule_match_key(rule, FLOW_DISSECTOR_KEY_PORTS)) {
 		struct flow_match_ports ports;

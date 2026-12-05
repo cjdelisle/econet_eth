@@ -1129,6 +1129,10 @@ static int en75_init_final(struct en75_qdma *qdma)
 	set_qregs_tx_congest_cfg_dei_drop_en(&cngst_cfg, true);
 	en75_wreg(cngst_cfg, &qdma->regs->tx_congest_cfg);
 
+	/* Clear any stale bootloader TX channel rate limits on channels 0..4. */
+	en75_wreg((u32)(en75_rreg(&qdma->regs->ch_lim_en) & ~GENMASK(4, 0)),
+		  &qdma->regs->ch_lim_en);
+
 	return 0;
 }
 
