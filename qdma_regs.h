@@ -1034,11 +1034,11 @@ static inline u16 get_qregs_doneq_state_head_index(struct qregs_doneq_state *x) 
 /**
  * Bitfield accessors for: qregs_rxring_size
  * Register layout (32-bit word):
- * - Bits 31-16: RING0_SIZE (size of RX ring 0, max 4095)
- * - Bits 15-0: RING1_SIZE (size of RX ring 1, max 4095)
+ * - Bits 27-16: RING1_SIZE (size of RX ring 1, max 4095)
+ * - Bits 11-0: RING0_SIZE (size of RX ring 0, max 4095)
  */
-#define QREGS_RXRING_SIZE_RING0_MASK			GENMASK(31, 16)
-#define QREGS_RXRING_SIZE_RING1_MASK			GENMASK(15, 0)
+#define QREGS_RXRING_SIZE_RING0_MASK			GENMASK(11, 0)
+#define QREGS_RXRING_SIZE_RING1_MASK			GENMASK(27, 16)
 
 static inline u16 get_qregs_rxring_size_ring0(struct qregs_rxring_size *x) {
 	return FIELD_GET(QREGS_RXRING_SIZE_RING0_MASK, x->word);
@@ -1056,11 +1056,11 @@ static inline void set_qregs_rxring_size_ring1(struct qregs_rxring_size *x, u16 
 /**
  * Bitfield accessors for: qregs_rxring_low
  * Register layout (32-bit word):
- * - Bits 31-16: RING0_LOW (interrupt threshold for ring 0, max 4095)
- * - Bits 15-0: RING1_LOW (interrupt threshold for ring 1, max 4095)
+ * - Bits 27-16: RING1_LOW (interrupt threshold for ring 1, max 4095)
+ * - Bits 11-0: RING0_LOW (interrupt threshold for ring 0, max 4095)
  */
-#define QREGS_RXRING_LOW_RING0_MASK			GENMASK(31, 16)
-#define QREGS_RXRING_LOW_RING1_MASK			GENMASK(15, 0)
+#define QREGS_RXRING_LOW_RING0_MASK			GENMASK(11, 0)
+#define QREGS_RXRING_LOW_RING1_MASK			GENMASK(27, 16)
 
 static inline u16 get_qregs_rxring_low_ring0(struct qregs_rxring_low *x) {
 	return FIELD_GET(QREGS_RXRING_LOW_RING0_MASK, x->word);
