@@ -33,6 +33,7 @@
 #include <linux/of_net.h>
 
 #include "gdm_regs.h"
+#include "econet_ppe.h"
 #include "linux/dev_printk.h"
 #include "linux/ioport.h"
 #include "linux/mdio.h"
@@ -91,6 +92,7 @@ struct en75_eth_pvt {
 	int				qdma_irq[EN75_NUM_QDMA * QDMA_NUM_IRQS];
 	struct en75_qdma		*qdma[EN75_NUM_QDMA];
 	struct en75_debug		*debug;
+	struct en75_ppe			*ppe;
 	/* Whether our register window covers the on-die switch, see probe. */
 	bool				has_switch_regs;
 };
@@ -138,17 +140,50 @@ _Static_assert(sizeof(struct en751221_regs) == 0x10000, "en751221_regs size inco
 
 struct net_device *en75_get_port(struct en75_eth *eth, enum etx_fport sport)
 {
-	struct en75_eth_pvt *ep = (struct en75_eth_pvt *) eth;
+	struct en75_eth_pvt *ep = (struct en75_eth_pvt *)eth;
 
-	if (sport == ETX_FPORT_GDM2) {
+	switch ((int)sport) {
+	case ETX_FPORT_QDMA0_CPU:
+	case ETX_FPORT_GDM1:
+	case ETX_FPORT_QDMA0_HWF:
+		return ep->ports[0];
+	case ETX_FPORT_GDM2:
+	case ETX_FPORT_QDMA1_CPU:
+	case ETX_FPORT_QDMA1_HWF:
 		return ep->ports[1];
-	} else {
-		if (sport != ETX_FPORT_GDM1)
-			dev_info_ratelimited(eth->dev,
-					     "rx: on unexpected fport %d\n",
-					     sport);
+	case 8 ... 15:
+		/*
+		 * With GDM special-tag enabled on a DSA conduit (stag_en = 1),
+		 * the EN751221/EN7528 hardware encodes the ingress MT7530
+		 * switch port as sport = 8 + port (observed 9..12 on live
+		 * Archer C5v and EX20v hardware).
+		 */
+		if (ep->ports[0] && netdev_uses_dsa(ep->ports[0]))
+			return ep->ports[0];
+		fallthrough;
+	case ETX_FPORT_PPE:
+	case ETX_FPORT_DROP:
+	default:
+		dev_info_ratelimited(eth->dev,
+				     "rx: on unexpected fport %d\n",
+				     sport);
 		return ep->ports[0];
 	}
+}
+
+struct en75_ppe *en75_eth_ppe(struct en75_eth *eth)
+{
+	struct en75_eth_pvt *ep = (struct en75_eth_pvt *)eth;
+
+	return ep->ppe;
+}
+
+u16 en75_fe_foe_timestamp(struct en75_eth *eth)
+{
+	struct en75_eth_pvt *ep = (struct en75_eth_pvt *)eth;
+
+	return en75_rreg(&ep->regs->fe[EN75_FE_FOE_TS / sizeof(u32)]) &
+	       EN75_FOE_IB1_BIND_TIMESTAMP;
 }
 
 int en75_port_set_macaddr(struct en75_eth *eth, enum etx_fport portn, const u8 *addr)
@@ -251,11 +286,13 @@ static void en75_remove(struct platform_device *pdev)
 	if (!eth)
 		return;
 
+	/*
+	 * Tear down debugfs first so no concurrent reader can query QDMA or
+	 * PPE state after those objects are destroyed.
+	 */
+	if (eth->ppe)
+		eth->ppe->debugfs = NULL;
 	en75_debugfs_exit(eth->debug);
-
-	for (i = 0; i < ARRAY_SIZE(eth->qdma); i++)
-		if (eth->qdma[i])
-			en75_qdma_destroy(eth->qdma[i]);
 
 	for (i = 0; i < ARRAY_SIZE(eth->ports); i++) {
 		if (!eth->ports[i])
@@ -263,6 +300,12 @@ static void en75_remove(struct platform_device *pdev)
 
 		unregister_netdev(eth->ports[i]);
 	}
+
+	for (i = 0; i < ARRAY_SIZE(eth->qdma); i++)
+		if (eth->qdma[i])
+			en75_qdma_destroy(eth->qdma[i]);
+
+	en75_ppe_stop(eth->ppe);
 
 	platform_set_drvdata(pdev, NULL);
 }
@@ -369,6 +412,33 @@ static int en75_probe(struct platform_device *pdev)
 	}
 
 	eth->debug = en75_debugfs_init(&debug_conf);
+
+	/*
+	 * The PPE is optional: if it cannot be brought up (e.g. the FOE table
+	 * allocation fails) carry on without hardware offload rather than
+	 * failing the whole device.
+	 */
+	eth->ppe = en75_ppe_init(&eth->pub, eth->regs->ppe,
+				 en75_debugfs_root(eth->debug));
+	if (IS_ERR(eth->ppe)) {
+		dev_warn(&pdev->dev, "PPE init failed (%pe), offload disabled\n",
+			 eth->ppe);
+		eth->ppe = NULL;
+	} else {
+		err = en75_ppe_start(eth->ppe);
+		if (err) {
+			dev_warn(&pdev->dev,
+				 "PPE start failed (%d), offload disabled\n",
+				 err);
+			en75_ppe_stop(eth->ppe);
+			eth->ppe = NULL;
+		} else {
+			for (i = 0; i < ARRAY_SIZE(eth->ports); i++)
+				if (eth->ports[i])
+					en75_port_enable_ppe_fwd(eth->ports[i],
+								 eth->ppe);
+		}
+	}
 
 	/* Configure the MT7530 as a dumb switch, unless it is managed by DSA */
 	if (eth->has_switch_regs) {
