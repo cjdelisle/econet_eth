@@ -12,8 +12,11 @@
 #include <linux/platform_device.h>
 #include <linux/reset.h>
 #include <linux/of_net.h>
+#include <net/flow_offload.h>
+#include <net/pkt_cls.h>
 
 #include "econet_eth_pvt.h"
+#include "econet_ppe.h"
 #include "gdm_regs.h"
 #include "qdma_desc.h"
 
@@ -56,6 +59,10 @@ struct en75_hw_stats {
 
 	/* Protects accesses to hardware regs */
 	spinlock_t reg_lock;
+
+	/* PPE engine for flow-table offload; NULL if offload is off. */
+	struct en75_ppe *ppe;
+	struct list_head tc_block_cb_list;
 
 	struct en75_hw_stats stats;
 
@@ -111,6 +118,20 @@ static int en75_dev_set_macaddr(struct net_device *dev, void *p)
 	return 0;
 }
 
+#define EN75_GDM1_LONG_LEN	1700
+#define EN75_GDM_STAG_EN	BIT(24)
+#define EN75_GDM_UNTAG_EN	BIT(25)
+
+static u16 en75_gdm_oversize_len(struct en75_gdm_port *port, int mtu)
+{
+	u16 len = ETH_HLEN + mtu + ETH_FCS_LEN;
+
+	if (port->fport == ETX_FPORT_GDM1)
+		len = max_t(u16, len, EN75_GDM1_LONG_LEN);
+
+	return len;
+}
+
 static void en75_set_gdm_port_fwd_cfg(struct en75_gdm_port *port,
 				      enum etx_fport val)
 {
@@ -122,8 +143,39 @@ static void en75_set_gdm_port_fwd_cfg(struct en75_gdm_port *port,
 	set_gdm_fwd_cfg_mcast_fport(&fc, val);
 	set_gdm_fwd_cfg_bcast_fport(&fc, val);
 	set_gdm_fwd_cfg_default_fport(&fc, val);
-	set_gdm_fwd_cfg_drop_oversize(&fc, true);
+	/*
+	 * Bit 25 is GDM_UNTAG_EN on EN751221/EN7528 (not drop_oversize);
+	 * leaving it set strips 802.1Q VLAN tags on RX.
+	 */
+	fc.word &= ~EN75_GDM_UNTAG_EN;
 	en75_wreg(fc, &port->regs->fwd_cfg);
+}
+
+/*
+ * Route routed/NAT traffic to the PPE for hardware offload. Until flows are
+ * bound the PPE misses every packet and punts it to the CPU, so behaviour is
+ * functionally unchanged. Called from probe once the PPE has been started.
+ */
+void en75_port_enable_ppe_fwd(struct net_device *dev, struct en75_ppe *ppe)
+{
+	struct en75_gdm_port *port = netdev_priv(dev);
+	struct fwd_cfg fc;
+	u32 old;
+
+	port->ppe = ppe;
+
+	guard(spinlock)(&port->reg_lock);
+	fc = en75_rreg(&port->regs->fwd_cfg);
+	old = fc.word;
+	set_gdm_fwd_cfg_mymac_fport(&fc, ETX_FPORT_PPE);
+	set_gdm_fwd_cfg_default_fport(&fc, ETX_FPORT_PPE);
+	en75_wreg(fc, &port->regs->fwd_cfg);
+
+	netdev_dbg(dev, "PPE GDM fwd_cfg: old=%08x new=%08x mymac=%u bcast=%u mcast=%u default=%u\n",
+		   old, fc.word, get_gdm_fwd_cfg_mymac_fport(&fc),
+		   get_gdm_fwd_cfg_bcast_fport(&fc),
+		   get_gdm_fwd_cfg_mcast_fport(&fc),
+		   get_gdm_fwd_cfg_default_fport(&fc));
 }
 
 static int en75_dev_init(struct net_device *dev)
@@ -162,18 +214,31 @@ static int en75_dev_open(struct net_device *dev)
 	}
 #endif
 
-	// TODO DSA
-	// if (netdev_uses_dsa(dev))
-	// 	airoha_fe_set(qdma->eth, REG_GDM_INGRESS_CFG(port->id),
-	// 		      GDM_STAG_EN_MASK);
-	// else
-	// 	airoha_fe_clear(qdma->eth, REG_GDM_INGRESS_CFG(port->id),
-	// 			GDM_STAG_EN_MASK);
-
 	guard(spinlock)(&port->reg_lock);
+	if (netdev_uses_dsa(dev)) {
+		struct gdm_vlan gvl = en75_rreg(&port->regs->vlan);
+		struct fwd_cfg fc = en75_rreg(&port->regs->fwd_cfg);
+
+		/*
+		 * Behind a DSA switch, tell the GDM that frames carry the MTK
+		 * special tag (vendor macEN7512STagEnable()): without ttx the
+		 * QDMA computes TX checksums at the wrong offset, and without
+		 * stag_en the PPE cannot parse received DSA-tagged frames.
+		 */
+		fc.word &= ~EN75_GDM_UNTAG_EN;
+		fc.word |= EN75_GDM_STAG_EN;
+		en75_wreg(fc, &port->regs->fwd_cfg);
+
+		set_gdm_vlan_ttx(&gvl, true);
+		en75_wreg(gvl, &port->regs->vlan);
+		en75_wreg(1U, &port->regs->stag_en);
+		netdev_dbg(dev, "special tag: fwd_cfg %08x vlan %08x stag_en %08x\n",
+			   fc.word, gvl.word, en75_rreg(&port->regs->stag_en));
+	}
+
 	rlt = en75_rreg(&port->regs->rx_len_threshold);
 	set_gdm_len_th_runt_len(&rlt, 60);
-	set_gdm_len_th_oversize_len(&rlt, ETH_HLEN + dev->mtu + ETH_FCS_LEN);
+	set_gdm_len_th_oversize_len(&rlt, en75_gdm_oversize_len(port, dev->mtu));
 	en75_wreg(rlt, &port->regs->rx_len_threshold);
 
 	return en75_qdma_use(port->qdma);
@@ -195,7 +260,7 @@ static int en75_dev_change_mtu(struct net_device *dev, int mtu)
 
 	guard(spinlock)(&port->reg_lock);
 	rlt = en75_rreg(&port->regs->rx_len_threshold);
-	set_gdm_len_th_oversize_len(&rlt, ETH_HLEN + mtu + ETH_FCS_LEN);
+	set_gdm_len_th_oversize_len(&rlt, en75_gdm_oversize_len(port, mtu));
 	en75_wreg(rlt, &port->regs->rx_len_threshold);
 
 	WRITE_ONCE(dev->mtu, mtu);
@@ -209,9 +274,28 @@ static netdev_tx_t en75_dev_xmit(struct sk_buff *skb, struct net_device *dev)
 	int qid = skb_get_queue_mapping(skb);
 	union desc_msg msg = {0};
 
-	set_etx_channel(&msg.etx, qid / EN75_NUM_QUEUES);
+	/*
+	 * EN7528's LAN arbiter routes QDMA_LAN channels 0, 5, 6, 7 (mod 8) to
+	 * WDMA when WED is active and channels 1..4 to GDM1/GSW. Keep wired
+	 * GDM1 CPU TX strictly on channels 1..4 on EN7528.
+	 */
+	if (!IS_ENABLED(CONFIG_CPU_BIG_ENDIAN) && port->fport == ETX_FPORT_GDM1)
+		set_etx_channel(&msg.etx, 1 + (qid / EN75_NUM_QUEUES) % 4);
+	else
+		set_etx_channel(&msg.etx, qid / EN75_NUM_QUEUES);
 	set_etx_queue(&msg.etx, qid % EN75_NUM_QUEUES);
 	set_etx_fport(&msg.etx, port->fport);
+
+	/*
+	 * The QDMA generates IP/TCP/UDP checksums on demand (ICO/UCO/TCO).
+	 * Setting all three is safe: hardware only applies the ones matching
+	 * the parsed packet, matching mtk_eth_soc's TX_DMA_CHKSUM convention.
+	 */
+	if (skb->ip_summed == CHECKSUM_PARTIAL) {
+		set_etx_ico(&msg.etx, true);
+		set_etx_uco(&msg.etx, true);
+		set_etx_tco(&msg.etx, true);
+	}
 
 	/* Non-linear skbs are unsupported, we shouldn't get them but
 	 * if we do, we'll attempt to linearize. */
@@ -398,12 +482,87 @@ en75_ethtool_get_rmon_stats(struct net_device *dev,
 	} while (u64_stats_fetch_retry(&port->stats.syncp, start));
 }
 
+/*
+ * Flowtable offload. A DSA user port hands TC_SETUP_FT to its conduit
+ * (dsa_user_setup_ft_block()), so the GDM netdev has to accept the block.
+ */
+static int en75_setup_tc_block_cb(enum tc_setup_type type, void *type_data,
+				  void *cb_priv)
+{
+	struct net_device *dev = cb_priv;
+	struct en75_gdm_port *port = netdev_priv(dev);
+
+	if (type != TC_SETUP_CLSFLOWER || IS_ERR_OR_NULL(port->ppe))
+		return -EOPNOTSUPP;
+
+	return en75_ppe_offload_cmd(port->ppe, type_data);
+}
+
+static int en75_setup_tc_block(struct net_device *dev,
+			       struct flow_block_offload *f)
+{
+	struct en75_gdm_port *port = netdev_priv(dev);
+	flow_setup_cb_t *cb = en75_setup_tc_block_cb;
+	struct flow_block_cb *block_cb;
+
+	if (f->binder_type != FLOW_BLOCK_BINDER_TYPE_CLSACT_INGRESS)
+		return -EOPNOTSUPP;
+
+	f->driver_block_list = &port->tc_block_cb_list;
+
+	switch (f->command) {
+	case FLOW_BLOCK_BIND:
+		block_cb = flow_block_cb_lookup(f->block, cb, dev);
+		if (block_cb) {
+			flow_block_cb_incref(block_cb);
+			return 0;
+		}
+		block_cb = flow_block_cb_alloc(cb, dev, dev, NULL);
+		if (IS_ERR(block_cb))
+			return PTR_ERR(block_cb);
+
+		flow_block_cb_incref(block_cb);
+		flow_block_cb_add(block_cb, f);
+		list_add_tail(&block_cb->driver_list, &port->tc_block_cb_list);
+		return 0;
+	case FLOW_BLOCK_UNBIND:
+		block_cb = flow_block_cb_lookup(f->block, cb, dev);
+		if (!block_cb)
+			return -ENOENT;
+
+		if (!flow_block_cb_decref(block_cb)) {
+			flow_block_cb_remove(block_cb, f);
+			list_del(&block_cb->driver_list);
+		}
+		return 0;
+	default:
+		return -EOPNOTSUPP;
+	}
+}
+
+static int en75_dev_setup_tc(struct net_device *dev, enum tc_setup_type type,
+			     void *type_data)
+{
+	struct en75_gdm_port *port = netdev_priv(dev);
+
+	if (IS_ERR_OR_NULL(port->ppe))
+		return -EOPNOTSUPP;
+
+	switch (type) {
+	case TC_SETUP_FT:
+		return en75_setup_tc_block(dev, type_data);
+	default:
+		return -EOPNOTSUPP;
+	}
+}
+
 static const struct net_device_ops en75_netdev_ops = {
 	.ndo_init		= en75_dev_init,
 	.ndo_open		= en75_dev_open,
 	.ndo_stop		= en75_dev_stop,
 	.ndo_change_mtu		= en75_dev_change_mtu,
 	.ndo_start_xmit		= en75_dev_xmit,
+	.ndo_setup_tc		= en75_dev_setup_tc,
 	.ndo_get_stats64        = en75_dev_get_stats64,
 	.ndo_set_mac_address	= en75_dev_set_macaddr,
 };
@@ -439,20 +598,22 @@ struct net_device *en75_alloc_gdm_port(struct en75_eth *eth,
 	ndev->watchdog_timeo = 5 * HZ;
 
 	/*
-	 * This driver is meant to forward packets, not send/receive them.
-	 * Therefore most features are not that useful.
-	 *
 	 * NETIF_F_TSO | NETIF_F_TSO6:
 	 *   - Supported in EN751627, not in EN751221, not used in forwarding.
 	 *
-	 * NETIF_F_IP_CSUM | NETIF_F_RXCSUM | NETIF_F_IPV6_CSUM:
-	 *   - Supported but disabled for simplicity.
+	 * NETIF_F_RXCSUM:
+	 *   - Left disabled for simplicity (RX already marks skbs
+	 *     CHECKSUM_UNNECESSARY).
+	 *
+	 * NETIF_F_IP_CSUM | NETIF_F_IPV6_CSUM:
+	 *   - TX checksum generation via ICO/UCO/TCO enables in the TX
+	 *     message. Matters for the CPU path (Wi-Fi forwarding, tunnels,
+	 *     locally originated traffic); the PPE path never sees the CPU.
 	 *
 	 * NETIF_F_HW_TC:
-	 *   - TODO: When we get the PPE working, we will enable this for
-	 *           TC_SETUP_BLOCK / TC_SETUP_FT for NAT flow-table offloading.
+	 *   - Enabled for TC_SETUP_BLOCK / TC_SETUP_FT PPE flow-table offload.
 	 */
-	ndev->hw_features = 0;
+	ndev->hw_features = NETIF_F_IP_CSUM | NETIF_F_IPV6_CSUM | NETIF_F_HW_TC;
 
 	ndev->features |= ndev->hw_features;
 	ndev->vlan_features = ndev->hw_features;
@@ -473,6 +634,7 @@ struct net_device *en75_alloc_gdm_port(struct en75_eth *eth,
 	u64_stats_init(&port->stats.syncp);
 	spin_lock_init(&port->stats.lock);
 	spin_lock_init(&port->reg_lock);
+	INIT_LIST_HEAD(&port->tc_block_cb_list);
 	port->stats.g2_stats = has_g2_stats;
 	port->dev = ndev;
 	port->regs = regs;

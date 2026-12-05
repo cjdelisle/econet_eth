@@ -13,21 +13,22 @@
 
 /** gdm: GDM Registers */
 struct gdm {
-	/** gdm_vlan: VLAN tag control */
-	struct gdm_vlan {
-		/** gdm_vlan_tpid: If inserting a MTK Special Tag, this TPID will be used */
-		u16 tpid;
-
-		/**
-		 * See accessors:
-		 * is_gdm_vlan_urx()
-		 * set_gdm_vlan_urx()
-		 * is_gdm_vlan_ttx()
-		 * set_gdm_vlan_ttx()
-		 */
-		u16 bitfield_0;
-
-	} vlan;
+	/**
+	 * gdm_vlan: VLAN tag control
+	 * Register layout (32-bit word):
+	 * - Bits 31-16: TPID (if inserting a MTK Special Tag, this TPID is used)
+	 * - Bit 1: URX
+	 * - Bit 0: TTX
+	 *
+	 * See accessors:
+	 * get_gdm_vlan_tpid()
+	 * set_gdm_vlan_tpid()
+	 * is_gdm_vlan_urx()
+	 * set_gdm_vlan_urx()
+	 * is_gdm_vlan_ttx()
+	 * set_gdm_vlan_ttx()
+	 */
+	struct gdm_vlan { u32 word; } vlan;
 
 	/** gdm_pppoe: PPPoE header control */
 	struct gdm_pppoe {
@@ -656,27 +657,36 @@ struct gdm {
 };
 
 /**
- * Bitfield accessors for: gdm_vlan bitfield_0
+ * Bitfield accessors for: gdm_vlan
  */
 
+#define GDM_VLAN_TPID_MASK				GENMASK(31, 16)
 #define GDM_VLAN_URX					BIT(1)
 #define GDM_VLAN_TTX					BIT(0)
 
 
+/** If inserting a MTK Special Tag, this TPID will be used */
+static inline u16 get_gdm_vlan_tpid(struct gdm_vlan *x) {
+	return FIELD_GET(GDM_VLAN_TPID_MASK, x->word);
+}
+static inline void set_gdm_vlan_tpid(struct gdm_vlan *x, u16 v) {
+	x->word = FIELD_SET(x->word, GDM_VLAN_TPID_MASK, v);
+}
+
 /** Untag incoming tagged packets (and put the tag in the DESC) */
 static inline bool is_gdm_vlan_urx(struct gdm_vlan *x) {
-	return FIELD_GET(GDM_VLAN_URX, x->bitfield_0);
+	return FIELD_GET(GDM_VLAN_URX, x->word);
 }
 static inline void set_gdm_vlan_urx(struct gdm_vlan *x, bool v) {
-	x->bitfield_0 = FIELD_SET(x->bitfield_0, GDM_VLAN_URX, v);
+	x->word = FIELD_SET(x->word, GDM_VLAN_URX, v);
 }
 
 /** Insert MTK Special Tag when sending packets */
 static inline bool is_gdm_vlan_ttx(struct gdm_vlan *x) {
-	return FIELD_GET(GDM_VLAN_TTX, x->bitfield_0);
+	return FIELD_GET(GDM_VLAN_TTX, x->word);
 }
 static inline void set_gdm_vlan_ttx(struct gdm_vlan *x, bool v) {
-	x->bitfield_0 = FIELD_SET(x->bitfield_0, GDM_VLAN_TTX, v);
+	x->word = FIELD_SET(x->word, GDM_VLAN_TTX, v);
 }
 
 /**

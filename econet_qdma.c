@@ -16,6 +16,16 @@
 #include "qdma_desc.h"
 #include "qdma_regs.h"
 #include "econet_eth_pvt.h"
+#include "econet_ppe.h"
+
+/*
+ * PPE CPU_REASON codes (erx crsn field) relevant to flow-offload RX hints:
+ * all three mean the engine missed and, under SEARCH_MISS=FORWARD_BUILD,
+ * auto-learned an UNBIND entry at its real search slot for this tuple.
+ */
+#define EN75_PPE_CRSN_UN_HIT			0x0d
+#define EN75_PPE_CRSN_HIT_UNBIND		0x0e
+#define EN75_PPE_CRSN_HIT_UNBIND_RATE_REACHED	0x0f
 
 /* The non-dma part of RX packet descriptor */
 struct en75_q_rx_ent {
@@ -167,10 +177,12 @@ static void en75_qdma_rx_process_one(struct en75_q_rx *q, u32 cpu_i,
 	struct en75_q_rx_ent *e = &q->entry[cpu_i];
 	struct en75_eth_hook *hook;
 	struct net_device *port;
+	struct en75_ppe *ppe;
 	struct sk_buff *skb;
 	struct page *page;
 	struct desc desc;
 	u32 hash;
+	u8 crsn;
 	int len;
 
 	memcpy(&desc, &q->desc[cpu_i], sizeof(desc));
@@ -203,13 +215,29 @@ static void en75_qdma_rx_process_one(struct en75_q_rx *q, u32 cpu_i,
 	skb_set_hash(skb, jhash_1word(hash, 0),
 		     PKT_HASH_TYPE_L4);
 
-	/* TODO: When we begin supporting the PPE, we will handle
-	 *       PPE_CPU_REASON_HIT_UNBIND_RATE_REACHED here. */
-
 	port = en75_get_port(q->qdma->eth, get_erx_sport(&desc.msg.erx));
 	if (WARN_ON_ONCE(!port)) {
 		dev_kfree_skb(skb);
 		return;
+	}
+
+	crsn = get_erx_crsn(&desc.msg.erx);
+	ppe = en75_eth_ppe(q->qdma->eth);
+	if (!IS_ERR_OR_NULL(ppe))
+		ppe->diag_crsn[crsn]++;
+
+	switch (crsn) {
+	case EN75_PPE_CRSN_UN_HIT:
+	case EN75_PPE_CRSN_HIT_UNBIND:
+	case EN75_PPE_CRSN_HIT_UNBIND_RATE_REACHED:
+		/*
+		 * A staged (PENDING) offload entry, if any, is published at
+		 * the slot the engine itself just reported for this miss.
+		 */
+		en75_ppe_offload_rx_commit(ppe, skb, hash, netdev_uses_dsa(port));
+		break;
+	default:
+		break;
 	}
 
 	skb->dev = port;
@@ -1100,6 +1128,10 @@ static int en75_init_final(struct en75_qdma *qdma)
 	set_qregs_tx_congest_cfg_tail_drop_en(&cngst_cfg, true);
 	set_qregs_tx_congest_cfg_dei_drop_en(&cngst_cfg, true);
 	en75_wreg(cngst_cfg, &qdma->regs->tx_congest_cfg);
+
+	/* Clear any stale bootloader TX channel rate limits on channels 0..4. */
+	en75_wreg((u32)(en75_rreg(&qdma->regs->ch_lim_en) & ~GENMASK(4, 0)),
+		  &qdma->regs->ch_lim_en);
 
 	return 0;
 }
