@@ -143,7 +143,10 @@ struct net_device *en75_get_port(struct en75_eth *eth, enum etx_fport sport)
 	if (sport == ETX_FPORT_GDM2) {
 		return ep->ports[1];
 	} else {
-		if (sport != ETX_FPORT_GDM1)
+		/* With GDM special tag enabled, 8 + switch port = GDM1 */
+		if (sport != ETX_FPORT_GDM1 &&
+		    !(ep->ports[0] && netdev_uses_dsa(ep->ports[0]) &&
+		      sport >= 8))
 			dev_info_ratelimited(eth->dev,
 					     "rx: on unexpected fport %d\n",
 					     sport);
