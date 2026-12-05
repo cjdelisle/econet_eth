@@ -3614,13 +3614,15 @@ static void mt753x_phylink_get_caps(struct dsa_switch *ds, int port,
 
 	priv->info->mac_port_get_caps(ds, port, config);
 
-	/* The EN7528 GPHYs report EEE capability, but negotiating EEE with
-	 * common link partners (e.g. Realtek GbE NICs) results in an unstable
-	 * link with dropped frames. Leave the LPI capabilities empty so that
-	 * phylink disables EEE on these PHYs and refuses to enable it from
-	 * userspace.
+	/* The EN7528 and EN751221/MCM GPHYs report EEE capability, but
+	 * negotiating EEE with common link partners (e.g. Realtek GbE NICs)
+	 * results in an unstable link with flaps, 1G->100M downshifts, and
+	 * dropped frames. Leave the LPI capabilities empty so that phylink
+	 * disables EEE on these PHYs and refuses to enable it from userspace.
 	 */
 	if (priv->id != ID_EN7528 &&
+	    priv->id != ID_EN751221 &&
+	    priv->id != ID_EN751221_EXT &&
 	    config->mac_capabilities & (MAC_100FD | MAC_1000FD)) {
 		u32 eeecr;
 
