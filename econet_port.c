@@ -145,8 +145,6 @@ void en75_port_enable_ppe_fwd(struct net_device *dev, struct en75_ppe *ppe)
 	u32 old;
 
 	port->ppe = ppe;
-	if (port->fport == ETX_FPORT_GDM1)
-		ppe->ndev = dev;
 
 	guard(spinlock)(&port->reg_lock);
 	fc = en75_rreg(&port->regs->fwd_cfg);
@@ -472,8 +470,8 @@ static int en75_setup_tc_block_cb(enum tc_setup_type type, void *type_data,
 static int en75_setup_tc_block(struct net_device *dev,
 			       struct flow_block_offload *f)
 {
-	flow_setup_cb_t *cb = en75_setup_tc_block_cb;
 	struct en75_gdm_port *port = netdev_priv(dev);
+	flow_setup_cb_t *cb = en75_setup_tc_block_cb;
 	struct flow_block_cb *block_cb;
 
 	if (f->binder_type != FLOW_BLOCK_BINDER_TYPE_CLSACT_INGRESS)

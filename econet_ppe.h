@@ -171,8 +171,6 @@ enum en75_diag_id {
 struct en75_ppe {
 	struct en75_eth		*eth;
 	struct device		*dev;
-	/* GDM1's netdev: the wired egress the FOE forwards to. */
-	struct net_device	*ndev;
 	void __iomem		*base;
 	struct en75_foe_entry	*foe;
 	dma_addr_t		foe_phys;

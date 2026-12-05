@@ -68,6 +68,7 @@ static void en75_ppe_cache_clear(struct en75_ppe *ppe)
 		ppe_r32(ppe, EN75_PPE_CACHE_EN) | EN75_PPE_CACHE_EN_EBL);
 }
 
+/* Caller must hold ppe->foe_lock. */
 void __en75_ppe_foe_commit(struct en75_ppe *ppe, u32 hash,
 			   struct en75_foe_entry *entry)
 {
@@ -75,6 +76,8 @@ void __en75_ppe_foe_commit(struct en75_ppe *ppe, u32 hash,
 	size_t i, words = sizeof(*hwe) / sizeof(u32);
 	const u32 *src = (const u32 *)entry;
 	u32 *dst = (u32 *)hwe;
+
+	lockdep_assert_held(&ppe->foe_lock);
 
 	/*
 	 * The FOE table is little-endian; convert every 32-bit word with
@@ -91,9 +94,12 @@ void __en75_ppe_foe_commit(struct en75_ppe *ppe, u32 hash,
 	en75_ppe_cache_clear(ppe);
 }
 
+/* Caller must hold ppe->foe_lock. */
 void __en75_ppe_foe_clear(struct en75_ppe *ppe, u32 hash)
 {
 	u32 ib1 = le32_to_cpu(ppe->foe[hash].ib1);
+
+	lockdep_assert_held(&ppe->foe_lock);
 
 	ib1 &= ~EN75_FOE_IB1_STATE;
 	ppe->foe[hash].ib1 = cpu_to_le32(ib1);

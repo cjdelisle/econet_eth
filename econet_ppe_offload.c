@@ -32,6 +32,7 @@
 #include <net/flow_offload.h>
 #include <net/pkt_cls.h>
 
+#include "econet_eth_pvt.h"
 #include "econet_ppe.h"
 
 /*
@@ -527,7 +528,7 @@ en75_ppe_offload_replace(struct en75_ppe *ppe, struct flow_cls_offload *f)
 	 */
 	dsa_port = en75_flow_get_dsa_port(&odev);
 
-	if (!odev || odev != ppe->ndev) {
+	if (!odev || odev != en75_get_port(ppe->eth, ETX_FPORT_GDM1)) {
 		ppe->diag[EN75_DIAG_REPL_REJ_ODEV]++;
 		return -EOPNOTSUPP;
 	}
