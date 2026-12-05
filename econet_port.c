@@ -520,7 +520,6 @@ static int en75_dev_setup_tc(struct net_device *dev, enum tc_setup_type type,
 		return -EOPNOTSUPP;
 
 	switch (type) {
-	case TC_SETUP_BLOCK:
 	case TC_SETUP_FT:
 		return en75_setup_tc_block(dev, type_data);
 	default:

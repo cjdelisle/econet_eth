@@ -200,6 +200,7 @@ static ssize_t en75_ppe_test_bind_write(struct file *file,
 	static const u8 dmac[ETH_ALEN] = { 0x02, 0, 0, 0, 0, 0x02 };
 	struct en75_ppe *ppe = file->private_data;
 	struct en75_foe_entry e;
+	unsigned long flags;
 	char buf[4] = {};
 	u32 hash;
 
@@ -207,10 +208,14 @@ static ssize_t en75_ppe_test_bind_write(struct file *file,
 		return -EFAULT;
 
 	if (buf[0] == '0') {
+		spin_lock_irqsave(&ppe->foe_lock, flags);
 		if (ppe->test_hash != ~0u) {
-			en75_ppe_foe_clear(ppe, ppe->test_hash);
+			if (en75_ppe_slot_owned(ppe, ppe->test_hash,
+						&ppe->test_foe))
+				__en75_ppe_foe_clear(ppe, ppe->test_hash);
 			ppe->test_hash = ~0u;
 		}
+		spin_unlock_irqrestore(&ppe->foe_lock, flags);
 		return len;
 	}
 
@@ -226,8 +231,15 @@ static ssize_t en75_ppe_test_bind_write(struct file *file,
 	e.ib1 |= EN75_FOE_IB1_STATIC;
 
 	hash = en75_foe_entry_hash(&e);
-	en75_ppe_foe_commit(ppe, hash, &e);
+	spin_lock_irqsave(&ppe->foe_lock, flags);
+	if (ppe->test_hash != hash && !en75_ppe_slot_reusable(ppe, hash)) {
+		spin_unlock_irqrestore(&ppe->foe_lock, flags);
+		return -EBUSY;
+	}
+	__en75_ppe_foe_commit(ppe, hash, &e);
 	ppe->test_hash = hash;
+	ppe->test_foe = e;
+	spin_unlock_irqrestore(&ppe->foe_lock, flags);
 
 	dev_info(ppe->dev, "test_bind: static HNAPT entry committed at hash %u\n",
 		 hash);

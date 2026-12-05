@@ -215,6 +215,12 @@ static void en75_qdma_rx_process_one(struct en75_q_rx *q, u32 cpu_i,
 	skb_set_hash(skb, jhash_1word(hash, 0),
 		     PKT_HASH_TYPE_L4);
 
+	port = en75_get_port(q->qdma->eth, get_erx_sport(&desc.msg.erx));
+	if (WARN_ON_ONCE(!port)) {
+		dev_kfree_skb(skb);
+		return;
+	}
+
 	crsn = get_erx_crsn(&desc.msg.erx);
 	ppe = en75_eth_ppe(q->qdma->eth);
 	if (!IS_ERR_OR_NULL(ppe))
@@ -228,16 +234,10 @@ static void en75_qdma_rx_process_one(struct en75_q_rx *q, u32 cpu_i,
 		 * A staged (PENDING) offload entry, if any, is published at
 		 * the slot the engine itself just reported for this miss.
 		 */
-		en75_ppe_offload_rx_commit(ppe, skb, hash);
+		en75_ppe_offload_rx_commit(ppe, skb, hash, netdev_uses_dsa(port));
 		break;
 	default:
 		break;
-	}
-
-	port = en75_get_port(q->qdma->eth, get_erx_sport(&desc.msg.erx));
-	if (WARN_ON_ONCE(!port)) {
-		dev_kfree_skb(skb);
-		return;
 	}
 
 	skb->dev = port;

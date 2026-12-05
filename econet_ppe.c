@@ -130,6 +130,7 @@ struct en75_ppe *en75_ppe_init(struct en75_eth *eth, void __iomem *base,
 {
 	struct device *dev = eth->dev;
 	struct en75_ppe *ppe;
+	int err;
 
 	ppe = devm_kzalloc(dev, sizeof(*ppe), GFP_KERNEL);
 	if (!ppe)
@@ -142,26 +143,36 @@ struct en75_ppe *en75_ppe_init(struct en75_eth *eth, void __iomem *base,
 	ppe->foe = dmam_alloc_coherent(dev,
 				       EN75_PPE_ENTRIES * sizeof(*ppe->foe),
 				       &ppe->foe_phys, GFP_KERNEL);
-	if (!ppe->foe)
+	if (!ppe->foe) {
+		devm_kfree(dev, ppe);
 		return ERR_PTR(-ENOMEM);
+	}
 
 	ppe->test_hash = ~0u;
 	spin_lock_init(&ppe->foe_lock);
 	mutex_init(&ppe->offload_mutex);
 	en75_ppe_debugfs_init(ppe, debugfs_root);
 
-	if (en75_ppe_offload_init(ppe))
-		dev_warn(dev, "flow offload table init failed\n");
+	err = en75_ppe_offload_init(ppe);
+	if (err) {
+		debugfs_remove_recursive(ppe->debugfs);
+		ppe->debugfs = NULL;
+		dmam_free_coherent(dev, EN75_PPE_ENTRIES * sizeof(*ppe->foe),
+				   ppe->foe, ppe->foe_phys);
+		devm_kfree(dev, ppe);
+		return ERR_PTR(err);
+	}
 
 	return ppe;
 }
 
-void en75_ppe_start(struct en75_ppe *ppe)
+int en75_ppe_start(struct en75_ppe *ppe)
 {
 	u32 val;
+	int ret;
 
 	if (IS_ERR_OR_NULL(ppe))
-		return;
+		return -ENODEV;
 
 	/* Point the engine at the (zeroed) FOE table. */
 	ppe_w32(ppe, EN75_PPE_TB_BASE, ppe->foe_phys);
@@ -254,13 +265,21 @@ void en75_ppe_start(struct en75_ppe *ppe)
 	 */
 	ppe_w32(ppe, EN75_PPE_DEFAULT_CPU_PORT, 0x500);
 
-	ppe_wait_busy(ppe);
+	ret = ppe_wait_busy(ppe);
+	if (ret) {
+		ppe_w32(ppe, EN75_PPE_CACHE_EN,
+			ppe_r32(ppe, EN75_PPE_CACHE_EN) & ~EN75_PPE_CACHE_EN_EBL);
+		ppe_w32(ppe, EN75_PPE_GLO_CFG, 0);
+		return ret;
+	}
 
 	dev_info(ppe->dev,
 		 "PPE enabled: %u FOE entries @ %pad, GLO_CFG=%#x TB_CFG=%#x\n",
 		 EN75_PPE_ENTRIES, &ppe->foe_phys,
 		 ppe_r32(ppe, EN75_PPE_GLO_CFG),
 		 ppe_r32(ppe, EN75_PPE_TB_CFG));
+
+	return 0;
 }
 
 void en75_ppe_stop(struct en75_ppe *ppe)

@@ -271,20 +271,20 @@ static void en75_remove(struct platform_device *pdev)
 	if (!eth)
 		return;
 
-	en75_ppe_stop(eth->ppe);
-
-	en75_debugfs_exit(eth->debug);
-
-	for (i = 0; i < ARRAY_SIZE(eth->qdma); i++)
-		if (eth->qdma[i])
-			en75_qdma_destroy(eth->qdma[i]);
-
 	for (i = 0; i < ARRAY_SIZE(eth->ports); i++) {
 		if (!eth->ports[i])
 			continue;
 
 		unregister_netdev(eth->ports[i]);
 	}
+
+	for (i = 0; i < ARRAY_SIZE(eth->qdma); i++)
+		if (eth->qdma[i])
+			en75_qdma_destroy(eth->qdma[i]);
+
+	en75_ppe_stop(eth->ppe);
+
+	en75_debugfs_exit(eth->debug);
 
 	platform_set_drvdata(pdev, NULL);
 }
@@ -404,11 +404,19 @@ static int en75_probe(struct platform_device *pdev)
 			 eth->ppe);
 		eth->ppe = NULL;
 	} else {
-		en75_ppe_start(eth->ppe);
-		for (i = 0; i < ARRAY_SIZE(eth->ports); i++)
-			if (eth->ports[i])
-				en75_port_enable_ppe_fwd(eth->ports[i],
-							 eth->ppe);
+		err = en75_ppe_start(eth->ppe);
+		if (err) {
+			dev_warn(&pdev->dev,
+				 "PPE start failed (%d), offload disabled\n",
+				 err);
+			en75_ppe_stop(eth->ppe);
+			eth->ppe = NULL;
+		} else {
+			for (i = 0; i < ARRAY_SIZE(eth->ports); i++)
+				if (eth->ports[i])
+					en75_port_enable_ppe_fwd(eth->ports[i],
+								 eth->ppe);
+		}
 	}
 
 	/* Configure the MT7530 as a dumb switch, unless it is managed by DSA */

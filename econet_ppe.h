@@ -179,6 +179,7 @@ struct en75_ppe {
 	struct dentry		*debugfs;
 	/* hash slot of the debug test-bind entry, or ~0u if none. */
 	u32			test_hash;
+	struct en75_foe_entry	test_foe;
 	/* slot selected by debugfs foe_slot write. */
 	u32			debug_slot;
 	/* serialises TC flow offload replace/destroy/stats commands. */
@@ -212,10 +213,15 @@ struct en75_ppe *en75_ppe_init(struct en75_eth *eth, void __iomem *base,
 			       struct dentry *debugfs_root);
 
 /** en75_ppe_start() - program the registers and enable the engine. */
-void en75_ppe_start(struct en75_ppe *ppe);
+int en75_ppe_start(struct en75_ppe *ppe);
 
 /** en75_ppe_stop() - disable the engine (safe to call before module unload). */
 void en75_ppe_stop(struct en75_ppe *ppe);
+
+/* FOE slot state/ownership helpers (econet_ppe_offload.c). */
+bool en75_ppe_slot_reusable(struct en75_ppe *ppe, u32 i);
+bool en75_ppe_slot_owned(struct en75_ppe *ppe, u32 i,
+			 const struct en75_foe_entry *want);
 
 /* econet_ppe_debug.c: econet_eth/ppe/{foe,foe_slot,test_bind} debugfs files. */
 void en75_ppe_debugfs_init(struct en75_ppe *ppe, struct dentry *parent);
@@ -263,6 +269,6 @@ int en75_ppe_offload_cmd(struct en75_ppe *ppe, struct flow_cls_offload *cls);
  */
 struct sk_buff;
 void en75_ppe_offload_rx_commit(struct en75_ppe *ppe, struct sk_buff *skb,
-				u32 hw_slot);
+				u32 hw_slot, bool has_dsa_tag);
 
 #endif /* ECONET_PPE_H */
